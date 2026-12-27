@@ -1,0 +1,39 @@
+# macOS 和本地开发工具
+.DS_Store
+._*
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.idea/
+.vscode/
+
+# 构建、测试及打包产物
+.build/
+build/
+*.app/
+*.dSYM/
+*.zip
+*.dmg
+*.pkg
+*.log
+*.png
+*.icns
+*.profraw
+
+# 本地内容、配置与签名文件
+Notes/
+Drafts/
+History/
+*.json
+*.txt
+*.sublime_session
+*.sqlite*
+*.db*
+.env*
+*.cer
+*.p12
+*.pem
+*.key
+*.provisionprofile
+*.mobileprovision
