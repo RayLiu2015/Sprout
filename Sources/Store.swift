@@ -8,7 +8,8 @@ func dayFormatter() -> DateFormatter {
     format.dateFormat = "yyyy-MM-dd"
     return format
 }
-func dayKey(_ date: Date) -> String { dayFormatter().string(from: date) }
+private let dayLabel = dayFormatter()
+func dayKey(_ date: Date) -> String { dayLabel.string(from: date) }
 
 enum TitleSource: String, Codable { case rule, ai, user }
 
@@ -22,6 +23,8 @@ struct Draft: Codable, Identifiable, Equatable {
     var shared = true                    // AI 可读
     var pinned = false
     var archived = false
+    var archivedAt: TimeInterval?       // 保留秒以下的精度，连续归档后重启也能按原顺序恢复
+    var archiveOrder: TimeInterval { archivedAt ?? (edited ?? created).timeIntervalSince1970 }
     var origin: String?
     var kind = Kind.text
     var chars = 0
@@ -40,6 +43,7 @@ struct Draft: Codable, Identifiable, Equatable {
         shared = try c.decode(Bool.self, forKey: .shared)
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        archivedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .archivedAt)
         origin = try c.decodeIfPresent(String.self, forKey: .origin)
         kind = try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .text
         chars = try c.decodeIfPresent(Int.self, forKey: .chars) ?? 0
@@ -90,8 +94,8 @@ struct DraftStore {
         }
     }
 
-    /// 正文变化时传 body。只改标题、置顶等信息时传 nil。
-    func save(_ draft: Draft, body text: String?) throws {
+    /// 正文变化时传 body。元信息落盘后，即使旧快照清理失败，也不能回滚已生效的私人标记。
+    @discardableResult func save(_ draft: Draft, body text: String?) throws -> Bool {
         if let text {
             let data = Data(text.utf8)
             try data.write(to: body(draft.id), options: .atomic)
@@ -104,22 +108,56 @@ struct DraftStore {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
         try encoder.encode(draft).write(to: meta(draft.id), options: .atomic)
-        let kept = (try? FileManager.default.contentsOfDirectory(atPath: history(draft.id).path)) ?? []
-        for name in kept where draft.days[String(name.dropLast(4))] == nil {
-            try? FileManager.default.removeItem(at: history(draft.id).appendingPathComponent(name))
+        let directory = history(draft.id)
+        do {
+            let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            for name in names where name.matches(#"^\d{4}-\d\d-\d\d\.txt$"#) {
+                if !draft.shared || draft.days[String(name.dropLast(4))] == nil {
+                    try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+                }
+            }
+            return true
+        } catch CocoaError.fileReadNoSuchFile {
+            return true
+        } catch {
+            return false
         }
     }
 
-    func remove(_ id: UUID) {
-        for url in [body(id), meta(id), history(id)] { try? FileManager.default.removeItem(at: url) }
+    func remove(_ id: UUID) throws -> Bool {
+        let fm = FileManager.default
+        try fm.removeItem(at: body(id))
+        var cleaned = true
+        for url in [meta(id), history(id)] {
+            do { try fm.removeItem(at: url) }
+            catch CocoaError.fileNoSuchFile { continue }
+            catch { cleaned = false }
+        }
+        return cleaned
     }
 
     func text(_ id: UUID) -> String? { try? String(contentsOf: body(id), encoding: .utf8) }
 
-    /// 元信息损坏的草稿按「私人」恢复，避免误给 AI 读取。
-    func load() throws -> (drafts: [Draft], recovered: Int) {
+    private func metadata(_ id: UUID) -> Draft? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
+        guard let data = try? Data(contentsOf: meta(id)),
+              let draft = try? decoder.decode(Draft.self, from: data), draft.id == id else { return nil }
+        return draft
+    }
+
+    /// 列出草稿与读取正文之间，编辑器可能切换了私人状态。取完正文再核对一次权限。
+    func readableText(_ draft: Draft, day: String? = nil) -> String? {
+        guard draft.shared else { return nil }
+        let url = day.map { snapshot(draft.id, $0) } ?? body(draft.id)
+        guard let raw = try? String(contentsOf: url, encoding: .utf8),
+              let current = metadata(draft.id), current.shared else { return nil }
+        if let day, current.days[day] == nil { return nil }
+        return raw
+    }
+
+    /// 元信息损坏的草稿按「私人」恢复，避免误给 AI 读取。
+    func load() throws -> (drafts: [Draft], recovered: Int) {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
         let files = try FileManager.default.contentsOfDirectory(at: drafts, includingPropertiesForKeys: keys,
                                                                 options: .skipsHiddenFiles)
@@ -128,8 +166,7 @@ struct DraftStore {
             guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
                   let info = try? file.resourceValues(forKeys: Set(keys)),
                   info.isRegularFile == true, info.isSymbolicLink != true else { continue }
-            if let data = try? Data(contentsOf: meta(id)), let draft = try? decoder.decode(Draft.self, from: data),
-               draft.id == id {
+            if let draft = metadata(id) {
                 found.append(draft)
             } else {
                 var draft = Draft()

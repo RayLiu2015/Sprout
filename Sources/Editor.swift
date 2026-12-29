@@ -5,22 +5,41 @@ import AppKit
 final class EvenLayout: NSLayoutManager, NSLayoutManagerDelegate {
     private(set) var height: CGFloat = 20
     private(set) var baseline: CGFloat = 15
+    private var textHeight: CGFloat = 20
+    private var textTop: CGFloat = 0
+    var textCenter: CGFloat { textTop + textHeight / 2 }
+
     func fit(_ font: NSFont, spacing: CGFloat) {
-        let han = CTFontCreateForString(font, "中" as CFString, CFRange(location: 0, length: 1)) as NSFont
+        let sample = "中"
+        let han = CTFontCreateForString(font, sample as CFString, CFRange(location: 0, length: 1)) as NSFont
         baseline = ceil(max(font.ascender, han.ascender))
         height = baseline + ceil(max(-font.descender, -han.descender)) + spacing
+
+        // 用固定字形的视觉中心对齐光标，空行、拼音和中英文混排时都不随内容跳动。
+        var glyph = CGGlyph()
+        let center = CTFontGetGlyphsForCharacters(han, Array(sample.utf16), &glyph, 1)
+            ? han.boundingRect(forCGGlyph: glyph).midY : font.capHeight / 2
+        textHeight = font.pointSize * 1.1
+        textTop = baseline - center - textHeight / 2
     }
+
+    // AppKit 以 usedRect 定位系统光标。整行仍包含行距，文字基线也不变。
+    private func fitLine(_ rect: inout NSRect, used: inout NSRect) {
+        rect.size.height = height
+        used.origin.y = rect.minY + textTop
+        used.size.height = textHeight
+    }
+
     func layoutManager(_ manager: NSLayoutManager, shouldSetLineFragmentRect rect: UnsafeMutablePointer<NSRect>, lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>,
                        baselineOffset: UnsafeMutablePointer<CGFloat>, in container: NSTextContainer, forGlyphRange range: NSRange) -> Bool {
-        rect.pointee.size.height = height
-        used.pointee.size.height = height
+        fitLine(&rect.pointee, used: &used.pointee)
         baselineOffset.pointee = baseline
         return true
     }
     /// 文末的空行不经过上面的回调
     override func setExtraLineFragmentRect(_ rect: NSRect, usedRect: NSRect, textContainer: NSTextContainer) {
         var rect = rect, used = usedRect
-        rect.size.height = height; used.size.height = height
+        fitLine(&rect, used: &used)
         super.setExtraLineFragmentRect(rect, usedRect: used, textContainer: textContainer)
     }
 }
@@ -36,6 +55,7 @@ final class DraftTextView: NSTextView {
     var palette = Theme.field.palette(false)
     var kind = Kind.text
     private var pending = false
+    private var highlightedLine = NSRect.zero
 
     static func make() -> DraftTextView {
         let storage = NSTextStorage(), layout = EvenLayout()
@@ -57,7 +77,7 @@ final class DraftTextView: NSTextView {
         view.isContinuousSpellCheckingEnabled = false
         view.isGrammarCheckingEnabled = false
         view.smartInsertDeleteEnabled = false
-        view.textContainerInset = NSSize(width: 10, height: 14)
+        view.textContainerInset = NSSize(width: 14, height: 18)
         view.isVerticallyResizable = true
         view.autoresizingMask = .width
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -68,6 +88,51 @@ final class DraftTextView: NSTextView {
         super.didChangeText()
         changed?()
         scheduleHighlight()
+    }
+
+    // 当前行只铺一层很淡的底色，不改字符属性、选区或排版。
+    private var currentLine: NSRect {
+        let range = selectedRange()
+        guard range.length == 0, range.location != NSNotFound else { return .zero }
+        let count = source.length
+        var row: NSRect
+        if range.location == count && even.extraLineFragmentTextContainer != nil {
+            row = even.extraLineFragmentRect
+        } else {
+            guard count > 0 else { return .zero }
+            let at = min(count - 1, max(0, range.location - (selectionAffinity == .upstream ? 1 : 0)))
+            row = even.lineFragmentRect(forGlyphAt: even.glyphIndexForCharacter(at: at), effectiveRange: nil,
+                                        withoutAdditionalLayout: true)
+        }
+        let top = row.minY + even.textCenter - row.height / 2
+        return NSRect(x: 0, y: textContainerOrigin.y + top.rounded(), width: bounds.width, height: row.height)
+    }
+
+    func refreshLine() {
+        let line = currentLine
+        guard line != highlightedLine else { return }
+        setNeedsDisplay(highlightedLine)
+        setNeedsDisplay(line)
+        highlightedLine = line
+    }
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        let line = currentLine
+        highlightedLine = line
+        guard !line.isEmpty, line.intersects(rect) else { return }
+        NSColor(palette.accent).withAlphaComponent(0.045).setFill()
+        line.intersection(rect).fill()
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if source.length == 0, let font {
+            let start = textContainerOrigin
+            let x = start.x + (textContainer?.lineFragmentPadding ?? 0) + 3
+            let y = start.y + even.baseline - ceil(font.ascender)
+            ("写点什么…" as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: [
+                .font: font, .foregroundColor: NSColor(palette.dim).withAlphaComponent(0.68)
+            ])
+        }
     }
 
     // MARK: 编辑习惯
@@ -219,21 +284,24 @@ final class LineRuler: NSRulerView {
         if abs(width - ruleThickness) > 0.5 { ruleThickness = width }
         needsDisplay = true
     }
-    private var size: CGFloat { max(10, (text.font?.pointSize ?? 17) * 0.72) }
+    private var size: CGFloat { min(21, max(10, (text.font?.pointSize ?? 17) * 0.68)) }
     private(set) var painted = 0           // 上次画到第几行，测试用来确认屏幕真的跟上了
     override func draw(_ dirtyRect: NSRect) { drawHashMarksAndLabels(in: dirtyRect) }
     override func drawHashMarksAndLabels(in rect: NSRect) {
         NSColor(text.palette.page).setFill()
         bounds.fill()
+        NSColor(text.palette.line).withAlphaComponent(0.7).setFill()
+        NSRect(x: bounds.maxX - 1, y: bounds.minY, width: 1, height: bounds.height).fill()
         guard let box = text.textContainer else { return }
         let layout = text.even
         let origin = convert(NSPoint.zero, from: text).y + text.textContainerOrigin.y
         let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
         let current = text.selectedRange().location
         func label(_ line: Int, _ baseline: CGFloat, _ active: Bool) {
-            let color = NSColor(active ? text.palette.accent : text.palette.dim).withAlphaComponent(active ? 1 : 0.62)
+            let color = NSColor(active ? text.palette.accent : text.palette.dim).withAlphaComponent(active ? 1 : 0.88)
             let s = NSAttributedString(string: String(line), attributes: [.font: font, .foregroundColor: color])
-            s.draw(at: NSPoint(x: ruleThickness - 12 - s.size().width, y: baseline - font.ascender))
+            let center = baseline - layout.baseline + layout.textCenter
+            s.draw(at: NSPoint(x: ruleThickness - 12 - s.size().width, y: center + font.capHeight / 2 - ceil(font.ascender)))
         }
         let length = (text.string as NSString).length
         let seen = layout.characterRange(forGlyphRange: layout.glyphRange(forBoundingRect: text.visibleRect, in: box), actualGlyphRange: nil)
@@ -254,11 +322,32 @@ final class LineRuler: NSRulerView {
     }
 }
 
+/// 只让状态栏订阅光标变化。输入、选区移动时不重排整个草稿列表。
+final class CursorPosition: ObservableObject {
+    @Published private(set) var line = 1
+    @Published private(set) var column: Int? = 1
+
+    func update(_ text: NSString, location: Int, starts: [Int]) {
+        guard location <= text.length, !starts.isEmpty else { return }
+        var low = 0, high = starts.count - 1
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if starts[mid] <= location { low = mid } else { high = mid - 1 }
+        }
+        let prefix = NSRange(location: starts[low], length: location - starts[low])
+        // 超长单行仅显示行号，避免每次按键都从行首扫描数十万字符。
+        let col = prefix.length > 8192 ? nil : text.substring(with: prefix).count + 1
+        if line != low + 1 { line = low + 1 }
+        if column != col { column = col }
+    }
+}
+
 /// 一篇草稿一个编辑区，切换后撤销记录、光标和滚动位置都还在。
 final class Pane: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
     let id: UUID
     let scroll = NSScrollView()
     let text = DraftTextView.make()
+    let position = CursorPosition()
     private(set) var ruler: LineRuler!
     private let undo = UndoManager()
     private var wrap: Bool?
@@ -284,11 +373,17 @@ final class Pane: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
     }
     @objc private func scrolled() { text.scheduleHighlight(); ruler.needsDisplay = true }
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
-    func textViewDidChangeSelection(_ notification: Notification) { ruler?.needsDisplay = true }
+    private func updatePosition() {
+        guard let ruler else { return }
+        position.update(text.string as NSString, location: text.selectedRange().location, starts: ruler.starts)
+        text.refreshLine()
+        ruler.needsDisplay = true
+    }
+    func textViewDidChangeSelection(_ notification: Notification) { updatePosition() }
     func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions, range: NSRange, changeInLength delta: Int) {
         if mask.contains(.editedCharacters) { ruler.edited(storage.mutableString, range, delta) }
     }
-    func textDidChange(_ notification: Notification) { ruler.refresh() }
+    func textDidChange(_ notification: Notification) { ruler.refresh(); updatePosition() }
 
     func style(_ prefs: Prefs, _ dark: Bool) {
         let palette = prefs.theme.palette(dark), font = prefs.face.font(prefs.fontSize)
@@ -322,6 +417,7 @@ final class Pane: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         }
         scroll.rulersVisible = prefs.numbers
         ruler.refresh()
+        text.needsDisplay = true
         text.scheduleHighlight()
     }
 }

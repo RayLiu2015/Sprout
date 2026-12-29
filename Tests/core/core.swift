@@ -27,6 +27,7 @@ func coreTests() throws {
     work.touch("第二天的内容，改过了", at: at("2026-12-23T00:01:00+08:00"))
     try store.save(work, body: "第二天的内容，改过了")
     check(try read("read", "--date", "2026-12-22").items.first?.text == "第一天的内容", "取当日末版")
+    check(try read("list", "--date", "2026-12-22").items.first?.title == "第一天的内容", "按日读取时规则标题来自当日正文")
     check(try read("read", "--date", "2026-12-23").items.first?.text == "第二天的内容，改过了", "跨日后取新版")
     check(try read("list", "--date", "2026-12-24").status == "empty", "没编辑的日期为空")
     check(try read("list", "--days", "2").items.count == 1, "最近两天")
@@ -41,9 +42,11 @@ func coreTests() throws {
     check(try read("search", "蓝莓").items.isEmpty, "私人不可搜")
     check(try read("read", secret.shortID).items.isEmpty, "私人不可按编号取")
     check(try read("list", "--archived").items.count == 1, "私人不进清单")
+    let previouslyShared = work
     work.shared = false
     work.days = [:]
     try store.save(work, body: nil)
+    check(store.readableText(previouslyShared) == nil, "读取前转为私人时不能沿用旧清单的权限")
     check(try FileManager.default.contentsOfDirectory(atPath: store.history(work.id).path).isEmpty, "转私人清掉历史版本")
     work.shared = true
     try store.save(work, body: nil)
@@ -108,6 +111,10 @@ func coreTests() throws {
         + String(decoding: try JSONEncoder().encode(read("list")), as: UTF8.self)
         + String(decoding: try JSONEncoder().encode(read("search", "password")), as: UTF8.self)
     check(!all.contains(marker), "任何输出都不带密钥（含标题和预览）")
+    let clipped = "今日清单备忘录 password=" + fake
+    leaky.touch(clipped, at: now)
+    try store.save(leaky, body: clipped)
+    check(try read("read", leaky.shortID).items.first?.title.contains("test") == false, "截断后的自动标题也不显示部分字段值")
 
     // 元信息损坏：正文保留，按私人处理
     try Data("{oops".utf8).write(to: store.meta(old.id))

@@ -20,7 +20,10 @@ struct Prefs: Codable, Equatable {
         guard let data = try? Data(contentsOf: url), let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let base = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Prefs())) as? [String: Any],
               let merged = try? JSONSerialization.data(withJSONObject: base.merging(saved) { $1 }) else { return nil }
-        return try? JSONDecoder().decode(Prefs.self, from: merged)
+        guard var prefs = try? JSONDecoder().decode(Prefs.self, from: merged) else { return nil }
+        prefs.fontSize = min(48, max(10, prefs.fontSize.rounded()))
+        prefs.sidebarWidth = min(420, max(210, prefs.sidebarWidth))
+        return prefs
     }
 }
 
@@ -36,11 +39,18 @@ struct Toast: Identifiable {
     struct Group: Identifiable { let id: String; var drafts: [Draft] }
 
     let store: DraftStore
-    @Published private(set) var drafts = [Draft]()
+    @Published private(set) var drafts = [Draft]() {
+        didSet { if !query.isEmpty { refreshSearch() } }
+    }
     @Published private(set) var selection: UUID?
     @Published var shelf = Shelf.desk
-    @Published var query = ""
-    @Published private(set) var found: [UUID: AttributedString]?     // nil 表示没在搜索
+    @Published var query = "" {
+        didSet {
+            if query != oldValue { refreshSearch() }
+        }
+    }
+    @Published private(set) var found: [UUID: String]?     // nil 表示没在搜索
+    private var searchTask: Task<Void, Never>?
     @Published var prefs = Prefs() { didSet { if prefs != oldValue { prefsChanged(oldValue) } } }
     @Published var dark = false { didSet { if dark != oldValue { restyle() } } }
     @Published var active = true { didSet { if active { wake() } } }
@@ -60,29 +70,35 @@ struct Toast: Identifiable {
     private var panes = [UUID: Pane]()
     private var recent = [UUID]()
     private var dirty = Set<UUID>()
-    private var failed = Set<UUID>()     // 上次没写进磁盘，内容没变也要重试
+    @Published private var failed = Set<UUID>()     // 上次没写进磁盘，内容没变也要重试
+    private var pendingCleanup = Set<UUID>()
     var failing: Bool { !failed.isEmpty }
     private var doomed = [UUID: (Draft, String)]()
-    private var attempted = [UUID: Int]()
+    private var attempted = [UUID: Date]()
     private var titleQueue = [UUID]()
     private var titleRunning = false
     private var saveTimer: Timer?, idleTimer: Timer?, toastTimer: Timer?, restTimer: Timer?
-    private var bag = Set<AnyCancellable>()
     private var today = dayKey(Date())
 
     init(store: DraftStore = .local) { self.store = store }
     var palette: Palette { prefs.theme.palette(dark) }
     var scale: CGFloat { Face.scale(prefs.fontSize) }
+    var toolbarHeight: CGFloat { 52 }
+    var footerHeight: CGFloat { max(34, (30 * scale).rounded()) }
     /// 设置面板传 grow: false，只换字体不变大，否则拖字号滑块时面板会在鼠标下面跑
     func ui(_ size: CGFloat, _ weight: Font.Weight = .regular, grow: Bool = true) -> Font { prefs.face.ui(grow ? size * scale : size, weight) }
     func icon(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size * scale, weight: weight) }
     var current: Draft? { drafts.first { $0.id == selection } }
     var pane: Pane? { selection.flatMap { panes[$0] } }
+    func canMove(_ id: UUID) -> Bool { onDisk.contains(id) || dirty.contains(id) }
+    func canReference(_ draft: Draft) -> Bool {
+        draft.shared && (draft.chars > 0 || dirty.contains(draft.id))
+    }
     private var prefsURL: URL { store.root.appendingPathComponent("settings.json") }
     private var activityURL: URL { store.root.appendingPathComponent("activity.json") }
 
     // MARK: 启动
-    func open() throws -> Int {
+    func open() throws -> (recovered: Int, unreadable: Int) {
         try store.prepare()
         if let saved = Prefs.load(prefsURL) { prefs = saved }
         let loaded = try store.load()
@@ -93,38 +109,72 @@ struct Toast: Identifiable {
             onDisk.insert(draft.id)
         }
         drafts = loaded.drafts.filter { bodies[$0.id] != nil }
+        let unreadable = loaded.drafts.count - drafts.count
         if let data = try? Data(contentsOf: activityURL), let log = try? JSONDecoder().decode([String: Int].self, from: data) { written = log[today] ?? 0 }
-        $query.debounce(for: .milliseconds(130), scheduler: RunLoop.main).removeDuplicates()
-            .sink { [weak self] in self?.search($0) }.store(in: &bag)
         if let last = prefs.last, drafts.contains(where: { $0.id == last && !$0.archived }) { select(last) }
         else if let first = groups.first?.drafts.first { select(first.id) } else { create(shared: true) }
-        return loaded.recovered + loaded.drafts.count - drafts.count
+        return (loaded.recovered, unreadable)
     }
 
     // MARK: 列表
     private func stamp(_ d: Draft) -> Date { d.edited ?? d.created }
+    var searchWords: [String] { query.split(whereSeparator: \.isWhitespace).map(String.init) }
+    private var previousDeskID: UUID?
+    func toggleShelf() {
+        query = ""
+        if shelf == .desk {
+            previousDeskID = selection
+            shelf = .archive
+            if let first = ordered.first { select(first) }
+        } else {
+            shelf = .desk
+            if let id = previousDeskID, ordered.contains(id) { select(id) }
+            else if let first = ordered.first { select(first) }
+            else { create(shared: true) }
+        }
+    }
     var groups: [Group] {
         if let found {
             let hits = drafts.filter { found[$0.id] != nil }.sorted { stamp($0) > stamp($1) }
             let desk = hits.filter { !$0.archived }, old = hits.filter(\.archived)
             return [Group(id: "草稿", drafts: desk), Group(id: "归档", drafts: old)].filter { !$0.drafts.isEmpty }
         }
-        let list = drafts.filter { $0.archived == (shelf == .archive) }.sorted { stamp($0) > stamp($1) }
+        if shelf == .archive {
+            let list = drafts.filter(\.archived).sorted { $0.archiveOrder > $1.archiveOrder }
+            return list.isEmpty ? [] : [Group(id: "已归档", drafts: list)]
+        }
+        let list = drafts.filter { !$0.archived }.sorted { stamp($0) > stamp($1) }
         let calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = beijing; return c }()
         var out = [Group]()
         func add(_ name: String, _ draft: Draft) {
             if let i = out.firstIndex(where: { $0.id == name }) { out[i].drafts.append(draft) } else { out.append(Group(id: name, drafts: [draft])) }
         }
+        let start = calendar.startOfDay(for: Date())
         for d in list where d.pinned { add("置顶", d) }
         for d in list where !d.pinned && !(d.origin == "sublime" && d.edited == nil) {
-            let age = calendar.dateComponents([.day], from: calendar.startOfDay(for: stamp(d)), to: calendar.startOfDay(for: Date())).day ?? 0
+            let age = calendar.dateComponents([.day], from: calendar.startOfDay(for: stamp(d)), to: start).day ?? 0
             add(age <= 0 ? "今天" : age == 1 ? "昨天" : age < 7 ? "近 7 天" : age < 30 ? "近 30 天" : "更早", d)
         }
         for d in list where !d.pinned && d.origin == "sublime" && d.edited == nil { add("从 Sublime 搬来", d) }
         return out
     }
     var ordered: [UUID] { groups.flatMap(\.drafts).map(\.id) }
-    func snippet(_ d: Draft) -> AttributedString { found?[d.id] ?? AttributedString(previews[d.id] ?? "") }
+    func snippet(_ d: Draft) -> AttributedString {
+        guard let hit = found?[d.id] else { return AttributedString(previews[d.id] ?? "") }
+        return highlighted(hit)
+    }
+
+    func highlighted(_ text: String) -> AttributedString {
+        var label = AttributedString(text)
+        guard found != nil else { return label }
+        for word in searchWords {
+            if let match = label.range(of: word, options: .caseInsensitive) {
+                label[match].foregroundColor = Color(palette.accent)
+                label[match].inlinePresentationIntent = .stronglyEmphasized
+            }
+        }
+        return label
+    }
 
     private func preview(_ body: String, _ d: Draft) -> String {
         var lines = body.prefix(900).split(separator: "\n").map { String($0).trimmed }.filter { !$0.isEmpty }
@@ -134,28 +184,73 @@ struct Toast: Identifiable {
         return lines.isEmpty ? "\(d.chars) 字" : String(lines.joined(separator: "  ").prefix(90))
     }
 
-    private func search(_ raw: String) {
-        let words = raw.trimmed.split(separator: " ").map(String.init)
-        guard !words.isEmpty else { if found != nil { found = nil }; return }
+    func clearSearch() {
+        if let current, found?[current.id] != nil { shelf = current.archived ? .archive : .desk }
+        query = ""
+    }
+
+    func submitSearch(step: Int? = nil) {
         flush()
-        var out = [UUID: AttributedString]()
-        for draft in drafts {
-            let body = bodies[draft.id] ?? ""
-            guard words.allSatisfy({ draft.title.range(of: $0, options: .caseInsensitive) != nil || body.range(of: $0, options: .caseInsensitive) != nil }) else { continue }
-            if let hit = words.lazy.compactMap({ body.range(of: $0, options: .caseInsensitive) }).first {
-                let from = body.index(hit.lowerBound, offsetBy: -12, limitedBy: body.startIndex) ?? body.startIndex
-                let to = body.index(hit.upperBound, offsetBy: 60, limitedBy: body.endIndex) ?? body.endIndex
-                var line = AttributedString((from > body.startIndex ? "…" : "") + body[from..<to].split(whereSeparator: \.isWhitespace).joined(separator: " "))
-                for word in words {
-                    if let r = line.range(of: word, options: .caseInsensitive) {
-                        line[r].foregroundColor = Color(palette.accent)
-                        line[r].inlinePresentationIntent = .stronglyEmphasized
-                    }
-                }
-                out[draft.id] = line
-            } else { out[draft.id] = AttributedString(previews[draft.id] ?? "") }
+        if searchTask != nil {
+            refreshSearch(immediate: true, selectResult: true, step: step)
+        } else {
+            chooseResult(step)
         }
-        found = out
+    }
+    private func chooseResult(_ step: Int?) {
+        let list = ordered
+        guard let first = list.first else { return }
+        if let step {
+            let at = selection.flatMap(list.firstIndex(of:)) ?? (step > 0 ? -1 : list.count)
+            select(list[min(list.count - 1, max(0, at + step))], focus: false)
+        } else {
+            select(selection.flatMap { list.contains($0) ? $0 : nil } ?? first)
+        }
+    }
+
+    // 连续输入时合并请求。回车和方向键立即执行最新查询，不从旧列表选中一篇。
+    private func refreshSearch(immediate: Bool = false, selectResult: Bool = false, step: Int? = nil) {
+        searchTask?.cancel()
+        searchTask = nil
+        let words = searchWords
+        guard !words.isEmpty else {
+            if found != nil { found = nil }
+            return
+        }
+        searchTask = Task { [weak self] in
+            if !immediate { try? await Task.sleep(for: .milliseconds(120)) }
+            guard let self, !Task.isCancelled else { return }
+            let hits = await Self.match(words, drafts: drafts, bodies: bodies, previews: previews)
+            guard !Task.isCancelled else { return }
+            found = hits
+            searchTask = nil
+            if selectResult { chooseResult(step) }
+        }
+    }
+
+    // 在后台搜索不可变快照，配色留给实际可见的行。
+    nonisolated private static func match(_ words: [String], drafts: [Draft], bodies: [UUID: String],
+                                          previews: [UUID: String]) async -> [UUID: String] {
+        var out = [UUID: String]()
+        for draft in drafts {
+            if Task.isCancelled { return [:] }
+            let body = bodies[draft.id] ?? ""
+            var first: Range<String.Index>?
+            let matches = words.allSatisfy { word in
+                if let hit = body.range(of: word, options: .caseInsensitive) {
+                    if first == nil { first = hit }
+                    return true
+                }
+                return draft.title.range(of: word, options: .caseInsensitive) != nil
+            }
+            guard matches else { continue }
+            if let hit = first {
+                let from = body.index(hit.lowerBound, offsetBy: -7, limitedBy: body.startIndex) ?? body.startIndex
+                let to = body.index(hit.upperBound, offsetBy: 60, limitedBy: body.endIndex) ?? body.endIndex
+                out[draft.id] = (from > body.startIndex ? "…" : "") + body[from..<to].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            } else { out[draft.id] = previews[draft.id] ?? "" }
+        }
+        return out
     }
 
     // MARK: 选择与编辑
@@ -181,17 +276,22 @@ struct Toast: Identifiable {
             prefs.last = id
         }
         let pane = pane(for: id)
-        if let word = query.trimmed.split(separator: " ").first, found != nil {
-            let hit = (pane.text.string as NSString).range(of: String(word), options: .caseInsensitive)
-            if hit.location != NSNotFound {
-                DispatchQueue.main.async {
-                    pane.text.setSelectedRange(hit)
-                    pane.text.scrollRangeToVisible(hit)
-                    pane.text.showFindIndicator(for: hit)
-                }
+        if found != nil, let hit = searchWords.lazy.map({ (pane.text.string as NSString).range(of: $0, options: .caseInsensitive) }).first(where: { $0.location != NSNotFound }) {
+            let originalQuery = query
+            DispatchQueue.main.async { [weak self] in
+                guard self?.selection == id, self?.query == originalQuery,
+                      NSMaxRange(hit) <= (pane.text.string as NSString).length else { return }
+                pane.text.setSelectedRange(hit)
+                pane.text.scrollRangeToVisible(hit)
+                pane.text.showFindIndicator(for: hit)
             }
         }
-        if focus { DispatchQueue.main.async { pane.text.window?.makeFirstResponder(pane.text) } }
+        if focus {
+            DispatchQueue.main.async { [weak self] in
+                guard self?.selection == id else { return }
+                pane.text.window?.makeFirstResponder(pane.text)
+            }
+        }
     }
     private func leave() {
         guard let old = current else { return }
@@ -204,6 +304,10 @@ struct Toast: Identifiable {
         panes[id] = nil; bodies[id] = nil; previews[id] = nil
         recent.removeAll { $0 == id }
         dirty.remove(id)
+        failed.remove(id)
+        pendingCleanup.remove(id)
+        attempted[id] = nil
+        titleQueue.removeAll { $0 == id }
     }
     func step(_ way: Int) {
         let list = ordered
@@ -228,7 +332,15 @@ struct Toast: Identifiable {
         leave()
         selection = nil
         drafts.append(draft)
-        if !body.isEmpty { persist(draft.id, body: body) }
+        if !body.isEmpty {
+            previews[draft.id] = preview(body, draft)
+            if !persist(draft, body: body) {
+                dirty.insert(draft.id)
+                failed.insert(draft.id)
+                unsaved = true
+                retry()
+            }
+        }
         select(draft.id)
     }
 
@@ -255,18 +367,33 @@ struct Toast: Identifiable {
             body.makeContiguousUTF8()                          // NSString 桥接过来的字符串逐字遍历很慢
             let before = bodies[id] ?? ""
             if body == before, !failed.contains(id) { dirty.remove(id); continue }
-            if body.trimmed.isEmpty, !onDisk.contains(id) { bodies[id] = body; dirty.remove(id); continue }
+            if body.trimmed.isEmpty, !onDisk.contains(id), !failed.contains(id) {
+                bodies[id] = body
+                dirty.remove(id)
+                continue
+            }
             guard let i = drafts.firstIndex(where: { $0.id == id }) else { dirty.remove(id); continue }
             var draft = drafts[i]
             let grown = body.count - draft.chars
-            draft.touch(body)
-            if body.trimmed.isEmpty { draft.days = [:] }      // 清空正文时一并清掉历史版本
-            pane.text.kind = draft.kind
-            bodies[id] = body
-            previews[id] = preview(body, draft)
-            drafts[i] = draft
-            if persist(id, body: body) { dirty.remove(id); failed.remove(id) } else { failed.insert(id); retry() }
-            count(grown)
+            if body != before {
+                draft.touch(body)
+                if body.trimmed.isEmpty { draft.days = [:] }
+                if pane.text.kind != draft.kind {
+                    pane.text.kind = draft.kind
+                    pane.text.scheduleHighlight()
+                }
+                bodies[id] = body
+                previews[id] = preview(body, draft)
+                drafts[i] = draft
+                count(grown)
+            }
+            if persist(draft, body: body) {
+                dirty.remove(id)
+                if failed.contains(id) { failed.remove(id) }
+            } else {
+                failed.insert(id)
+                retry()
+            }
         }
         if unsaved != !dirty.isEmpty { unsaved = !dirty.isEmpty }
         return dirty.isEmpty
@@ -275,14 +402,20 @@ struct Toast: Identifiable {
         saveTimer?.invalidate()
         saveTimer = .scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in MainActor.assumeIsolated { _ = self?.flush() } }
     }
-    @discardableResult private func persist(_ id: UUID, body: String?) -> Bool {
-        guard let draft = drafts.first(where: { $0.id == id }) else { return true }
+    private func persist(_ draft: Draft, body: String?) -> Bool {
+        let id = draft.id
+        guard body != nil || onDisk.contains(id) else { return true }
         do {
-            if body != nil || onDisk.contains(id) { try store.save(draft, body: body) }
-            if body != nil { onDisk.insert(id) }
+            let cleaned = try store.save(draft, body: body)
+            onDisk.insert(id)
+            if cleaned {
+                pendingCleanup.remove(id)
+            } else if pendingCleanup.insert(id).inserted {
+                say("正文已保存，但旧快照未清理完。请检查磁盘权限。")
+            }
             return true
         } catch {
-            say("没能存到磁盘：\(error.localizedDescription)")
+            if !failed.contains(id) { say("未能保存，\(error.localizedDescription)") }
             return false
         }
     }
@@ -297,49 +430,74 @@ struct Toast: Identifiable {
     func refreshDay() { if dayKey(Date()) != today { count(0) }; objectWillChange.send() }
 
     // MARK: 单篇操作
-    private func update(_ id: UUID, _ change: (inout Draft) -> Void) {
-        guard let i = drafts.firstIndex(where: { $0.id == id }) else { return }
-        change(&drafts[i])
-        persist(id, body: nil)
+    /// 对用户可见的状态以写入成功为准，尤其不能在磁盘上仍可读取时显示为私人。
+    @discardableResult private func update(_ id: UUID, body: String? = nil, _ change: (inout Draft) -> Void) -> Bool {
+        guard let i = drafts.firstIndex(where: { $0.id == id }), !failed.contains(id) else { return false }
+        var changed = drafts[i]
+        change(&changed)
+        guard persist(changed, body: body) else { return false }
+        drafts[i] = changed
+        if let text = bodies[id] { previews[id] = preview(text, changed) }
+        return true
     }
     func rename(_ id: UUID, _ raw: String) {
         let name = raw.trimmed
         let body = bodies[id] ?? ""
-        update(id) { d in
+        let saved = update(id) { d in
             if name.isEmpty { d.titleSource = .rule; d.titledAt = 0; d.title = ruleTitle(body, kind: d.kind) }
             else if name != d.title { d.titleSource = .user; d.title = name }
         }
-        if name.isEmpty { attempted[id] = nil; considerTitle(id) }
+        if saved && name.isEmpty { attempted[id] = nil; considerTitle(id) }
     }
     func togglePin(_ id: UUID) { update(id) { $0.pinned.toggle() } }
     func toggleShare(_ id: UUID) {
-        flush(force: true)
+        guard let initial = drafts.first(where: { $0.id == id }) else { return }
+        // 转私人时先关闭读取，再保存正在输入的内容。重新开放时要先保存最新正文。
+        if !initial.shared && !flush(force: true) { return }
         guard let now = drafts.first(where: { $0.id == id }) else { return }
         let body = bodies[id] ?? ""
-        update(id) { d in
+        let saved = update(id, body: !now.shared && onDisk.contains(id) ? body : nil) { d in
             d.shared.toggle()
             d.days = [:]
             if d.shared, let e = d.edited, !body.trimmed.isEmpty { d.days[dayKey(e)] = e }
         }
-        if !now.shared { if onDisk.contains(id) { persist(id, body: body) } }
-        say(now.shared ? "已标为私人，AI 读不到了，历史版本也已清除" : hasSecret(body) ? "AI 可以读这篇了。里面疑似有密钥，读取时会自动隐去" : "AI 可以读这篇了")
+        guard saved else {
+            say(now.shared ? "未能转为私人，原来的内容仍可被命令行读取" : "未能保存更改，草稿仍是私人状态")
+            return
+        }
+        if now.shared {
+            titleQueue.removeAll { $0 == id }
+            guard flush(force: true) else {
+                say("已转为私人，正文仍在重试保存")
+                return
+            }
+            say(pendingCleanup.contains(id) ? "已转为私人，但旧快照未清理完。请检查磁盘权限。" : "已转为私人，历史快照已清除")
+        } else {
+            say(hasSecret(body) ? "已允许读取。检测到疑似密钥，请检查正文。" : "已允许 AI 读取这篇草稿")
+        }
     }
     func archive(_ id: UUID) {
-        guard let d = drafts.first(where: { $0.id == id }) else { return }
-        flush(force: true)
-        if !onDisk.contains(id) { return }
+        guard flush(force: true), onDisk.contains(id), let d = drafts.first(where: { $0.id == id }) else { return }
         let list = ordered
-        if d.archived { update(id) { $0.archived = false }; say("已放回草稿"); return }
-        update(id) { $0.archived = true }
+        if d.archived {
+            if restore(id) { say("已放回草稿") }
+            return
+        }
+        guard update(id, { $0.archived = true; $0.archivedAt = Date().timeIntervalSince1970 }) else { return }
         party = Date()
         if selection == id { moveOn(from: id, in: list) }
-        say("已归档「\(d.title)」", "撤销") { [weak self] in self?.update(id) { $0.archived = false }; self?.shelf = .desk; self?.select(id) }
+        say("已归档「\(d.title)」", "撤销") { [weak self] in _ = self?.restore(id) }
+    }
+    @discardableResult private func restore(_ id: UUID) -> Bool {
+        guard update(id, { $0.archived = false; $0.archivedAt = nil }) else { return false }
+        query = ""; found = nil; shelf = .desk
+        select(id)
+        return true
     }
     func reopenArchived() {
-        guard let d = drafts.filter(\.archived).max(by: { stamp($0) < stamp($1) }) else { return say("归档里没有草稿") }
-        update(d.id) { $0.archived = false }
-        shelf = .desk
-        select(d.id)
+        let last = drafts.filter(\.archived).max { $0.archiveOrder < $1.archiveOrder }
+        guard let last else { return say("归档里没有草稿") }
+        restore(last.id)
     }
     private func moveOn(from id: UUID, in list: [UUID]) {
         let at = list.firstIndex(of: id) ?? 0
@@ -348,7 +506,7 @@ struct Toast: Identifiable {
     }
     /// 撤销提示消失后才真正移走。移走的是一份 txt，在系统废纸篓里可以找回。
     func trash(_ id: UUID) {
-        flush(force: true)
+        guard flush(force: true) else { return }
         guard let d = drafts.first(where: { $0.id == id }), onDisk.contains(id) else { return }
         settle()
         let list = ordered
@@ -367,13 +525,19 @@ struct Toast: Identifiable {
         for (id, item) in doomed {
             doomed[id] = nil
             let name = item.0.title.replacingOccurrences(of: #"[/:\\\n]"#, with: " ", options: .regularExpression).trimmed
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent((name.isEmpty ? item.0.shortID : name) + ".txt")
+            let fm = FileManager.default
+            let folder = fm.temporaryDirectory.appendingPathComponent("sprout-trash-" + UUID().uuidString)
+            let safeName = name.isEmpty || name.utf8.count > 240 || name.hasPrefix(".") ? item.0.shortID : name
+            let file = folder.appendingPathComponent(safeName + ".txt")
             do {
+                try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                defer { try? fm.removeItem(at: folder) }
                 try Data(item.1.utf8).write(to: file, options: .atomic)
                 try recycle(file)
-                store.remove(id)
+                let cleaned = try store.remove(id)
                 forget(id)
                 onDisk.remove(id)
+                if !cleaned { say("正文已移到废纸篓，但附属文件未清理完。请检查磁盘权限。") }
             } catch {
                 drafts.append(item.0)
                 say("没能移到废纸篓，草稿已放回：\(error.localizedDescription)")
@@ -381,12 +545,23 @@ struct Toast: Identifiable {
         }
     }
     func copyReference(_ id: UUID) {
-        flush(force: true)
+        guard flush(force: true) else { return }
         guard let d = drafts.first(where: { $0.id == id }), onDisk.contains(id) else { return }
         guard d.shared else { return say("这篇是私人草稿，AI 读不到。先改成「AI 可读」") }
+        guard bodies[id]?.trimmed.isEmpty == false else { return say("草稿还是空的，写点内容后再复制引用") }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("草稿「\(redact(d.title).text)」，用 ./sprout read \(d.shortID) 读取正文", forType: .string)
-        say("已复制引用，可在源码目录用命令行读取这篇")
+        let title = d.readableTitle(redactedBody: redact(bodies[id] ?? "").text, kind: d.kind)
+        let appPath = Bundle.main.bundleURL.path
+        let command: String
+        if appPath == "/Applications/芒种草稿.app" {
+            command = "/Applications/芒种草稿.app/Contents/MacOS/Sprout cli"
+        } else if appPath == NSHomeDirectory() + "/Applications/芒种草稿.app" {
+            command = "~/Applications/芒种草稿.app/Contents/MacOS/Sprout cli"
+        } else {
+            command = "./sprout"
+        }
+        NSPasteboard.general.setString("草稿「\(title)」，用 \(command) read \(d.shortID) 读取正文", forType: .string)
+        say(command == "./sprout" ? "已复制引用，可在源码目录用命令行读取这篇" : "已复制引用，可用本机命令行读取这篇")
     }
 
     // MARK: 标题
@@ -396,10 +571,10 @@ struct Toast: Identifiable {
         if force {
             attempted[id] = nil
             let body = bodies[id] ?? ""
-            update(id) { $0.titleSource = .rule; $0.titledAt = 0; $0.title = ruleTitle(body, kind: $0.kind) }
+            guard update(id, { $0.titleSource = .rule; $0.titledAt = 0; $0.title = ruleTitle(body, kind: $0.kind) }) else { return }
             if prefs.engine == .claude, !d.shared { return say("私人草稿不发给 Claude，已在本机起标题") }
         } else if d.titleSource == .user { return }
-        guard engineReady, d.chars >= 12, d.shared || prefs.engine != .claude, attempted[id] != d.chars else { return }
+        guard engineReady, d.chars >= 12, d.shared || prefs.engine != .claude, attempted[id] != stamp(d) else { return }
         if !force, d.titleSource == .ai, abs(d.chars - d.titledAt) <= max(40, d.titledAt / 3) { return }
         if !titleQueue.contains(id) { titleQueue.append(id) }
         runTitles()
@@ -408,21 +583,25 @@ struct Toast: Identifiable {
     private func runTitles() {
         guard !titleRunning, !titleQueue.isEmpty else { return }
         titleRunning = true
-        let id = titleQueue.removeFirst()
-        let body = bodies[id] ?? "", engine = prefs.engine
-        // 排队期间可能已改成私人或删除，出发前再核对一次
-        guard let d = drafts.first(where: { $0.id == id }), d.titleSource != .user, d.shared || engine != .claude else { titleRunning = false; return runTitles() }
-        titling.insert(id)
-        attempted[id] = d.chars
         Task {
-            let title = await smartTitle(body, engine: engine)
-            titling.remove(id)
-            if let title, let now = drafts.first(where: { $0.id == id }), now.titleSource != .user {
-                withAnimation(.easeOut(duration: 0.25)) { update(id) { $0.title = title; $0.titleSource = .ai; $0.titledAt = d.chars } }
-                if let now = drafts.first(where: { $0.id == id }) { previews[id] = preview(bodies[id] ?? "", now) }
+            defer { titleRunning = false }
+            while !titleQueue.isEmpty {
+                let id = titleQueue.removeFirst()
+                let engine = prefs.engine
+                guard let d = drafts.first(where: { $0.id == id }), let body = bodies[id],
+                      !dirty.contains(id), d.titleSource != .user, d.shared || engine != .claude else { continue }
+                titling.insert(id)
+                attempted[id] = stamp(d)
+                let title = await smartTitle(body, engine: engine)
+                titling.remove(id)
+                // 生成期间，用户可能改了内容、手写了标题或切换了可读性和模型。
+                guard let title, prefs.engine == engine, !dirty.contains(id),
+                      let now = drafts.first(where: { $0.id == id }), now.titleSource != .user,
+                      now.shared == d.shared, now.edited == d.edited, bodies[id] == body else { continue }
+                withAnimation(.easeOut(duration: 0.25)) {
+                    _ = update(id) { $0.title = title; $0.titleSource = .ai; $0.titledAt = d.chars }
+                }
             }
-            titleRunning = false
-            runTitles()
         }
     }
 
@@ -443,7 +622,7 @@ struct Toast: Identifiable {
             bodies[d.id] = item.text
             previews[d.id] = preview(item.text, d)
             drafts.append(d)
-            guard persist(d.id, body: item.text) else { forget(d.id); return }
+            guard persist(d, body: item.text) else { forget(d.id); return }
             if !d.shared { locked += 1 }
             added.append(d.id)
         }
@@ -485,6 +664,6 @@ struct Toast: Identifiable {
         toastTimer = .scheduledTimer(withTimeInterval: action == nil ? 3.5 : 6, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.hush() } }
     }
     func hush() { withAnimation(.easeIn(duration: 0.18)) { toast = nil }; settle() }
-    func runToast() { let run = toast?.run; toastTimer?.invalidate(); run?(); withAnimation { toast = nil } }
+    func runToast() { let run = toast?.run; toastTimer?.invalidate(); withAnimation { toast = nil }; run?() }
     func close() -> Bool { let ok = flush(force: true); settle(); return ok }
 }

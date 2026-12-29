@@ -47,6 +47,14 @@ private func flat(_ text: String, _ limit: Int) -> String {
     String(text.prefix(limit * 3)).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(limit).description
 }
 
+extension Draft {
+    /// 规则标题可能截断字段值，先遮盖正文再提取，避免短片段绕过检测。
+    func readableTitle(redactedBody: String, kind: Kind) -> String {
+        if titleSource == .rule { return ruleTitle(redactedBody, kind: kind) }
+        return redact(title).text
+    }
+}
+
 func readDrafts(_ store: DraftStore, _ arguments: [String], now: Date = Date()) throws -> Output {
     var words = [String](), days: Int?, date: String?, archived = false, any = false, from = 1, limit: Int?
     var args = arguments.makeIterator()
@@ -97,20 +105,20 @@ func readDrafts(_ store: DraftStore, _ arguments: [String], now: Date = Date()) 
     var items = [Output.Item]()
     for draft in pool {
         var time = draft.edited
-        let source: URL
         if let date {
             guard let saved = draft.days[date] else { continue }
             time = saved
-            source = store.snapshot(draft.id, date)
-        } else { source = store.body(draft.id) }
-        guard let raw = try? String(contentsOf: source, encoding: .utf8) else {
-            gaps.append("草稿 \(draft.shortID) 的正文读取失败")
+        }
+        guard let raw = store.readableText(draft, day: date) else {
+            gaps.append("草稿 \(draft.shortID) 的正文不可读或权限已变化")
             continue
         }
         guard !raw.trimmed.isEmpty else { continue }
         let (body, hidden) = redact(raw)
         let count = date == nil ? draft.chars : raw.count
-        var item = Output.Item(id: draft.shortID, title: redact(draft.title).text, kind: draft.kind.rawValue, created: draft.created,
+        let kind = date == nil ? draft.kind : Kind.detect(raw)
+        let title = draft.readableTitle(redactedBody: body, kind: kind)
+        var item = Output.Item(id: draft.shortID, title: title, kind: kind.rawValue, created: draft.created,
                                editedAt: time, archived: draft.archived, origin: draft.origin, chars: count,
                                lines: raw.utf8.reduce(1) { $1 == 10 ? $0 + 1 : $0 })
         if hidden > 0 { item.redacted = hidden }

@@ -18,6 +18,9 @@ build/
 *.pkg
 *.log
 *.png
+!/Docs/Interface/field-light.png
+!/Docs/Interface/plain-dark.png
+!/Docs/Interface/settings.png
 *.icns
 *.profraw
 

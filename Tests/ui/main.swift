@@ -7,6 +7,15 @@ func check(_ ok: Bool, _ name: String, line: Int = #line) { if !ok { failures +=
 func spin(_ seconds: Double = 0.05) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 let shots = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? ".build/shots", isDirectory: true)
 
+/// 用标准色域导出示例，避免附带当前显示器的设备配置。
+@MainActor func capture(_ view: NSView, name: String) throws {
+    guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw CocoaError(.fileWriteUnknown) }
+    view.cacheDisplay(in: view.bounds, to: bitmap)
+    guard let standard = bitmap.converting(to: .sRGB, renderingIntent: .relativeColorimetric),
+          let data = standard.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+    try data.write(to: shots.appendingPathComponent(name + ".png"))
+}
+
 let demo: [(String, String, TitleSource, Bool, Double)] = [
     ("阳台花园观察记录", "## 阳台花园观察记录\n\n每天观察一次，记录叶片数量。\n\n1. 检查盆土\n2. 给薄荷浇水\n3. 整理 https://example.org/garden 里的图表\n\n- [x] 标记第一株幼苗\n- [ ] 记录日照时间\n\n> 晴天再拍一张照片。\n", .ai, true, 60),
     ("周末植物集市", "准备几盆薄荷。\n给每一盆配一张手写的种植卡。", .ai, true, 3000),
@@ -18,6 +27,7 @@ let demo: [(String, String, TitleSource, Bool, Double)] = [
 ]
 
 @MainActor func run() throws {
+    try reviewTests()
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("sprout-ui-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: home) }
     try FileManager.default.createDirectory(at: shots, withIntermediateDirectories: true)
@@ -35,7 +45,7 @@ let demo: [(String, String, TitleSource, Bool, Double)] = [
         d.title = title; d.titleSource = source; d.titledAt = d.chars
         try store.save(d, body: body)
     }
-    let app = SproutApp(model: AppModel(store: store))
+    let app = SproutApp(model: AppModel(store: store), interactive: false)
     NSApp.delegate = app
     app.applicationDidFinishLaunching(Notification(name: .init("test")))
     let model = app.model, window = app.window!
@@ -43,10 +53,7 @@ let demo: [(String, String, TitleSource, Bool, Double)] = [
     spin(0.4)
     func shot(_ name: String) throws {
         spin(0.25)
-        let view = window.contentView!.superview!
-        let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-        view.cacheDisplay(in: view.bounds, to: image)
-        try image.representation(using: .png, properties: [:])!.write(to: shots.appendingPathComponent(name + ".png"))
+        try capture(window.contentView!.superview!, name: name)
     }
     func disk(_ id: UUID) -> String { store.text(id) ?? "" }
 
@@ -163,6 +170,28 @@ let demo: [(String, String, TitleSource, Bool, Double)] = [
             try shot(theme.rawValue + (dark ? "-dark" : "-light"))
         }
     }
+    // 系统光标取 usedRect，首行、正文和回车后的空行都应随字号缩放，不占用行距。
+    let sample = Pane(UUID(), body: "\n1. 交付\n", kind: .text)
+    sample.scroll.frame = window.contentView!.bounds
+    var style = prefs
+    for face in Face.allCases {
+        for size in [10.0, 17, 23, 48] {
+            style.face = face; style.fontSize = size
+            sample.style(style, true)
+            let layout = sample.text.even
+            layout.ensureLayout(for: sample.text.textContainer!)
+            let first = layout.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: nil)
+            let body = layout.lineFragmentUsedRect(forGlyphAt: 1, effectiveRange: nil)
+            let last = layout.extraLineFragmentUsedRect
+            let name = "\(face.rawValue) \(Int(size)) 号"
+            check([first, body, last].allSatisfy { abs($0.height - size * 1.1) < 0.01 }, "\(name) 光标高度为字号的 1.1 倍")
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: "交付", attributes: [.font: face.font(size)]))
+            let center = layout.baseline - CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).midY
+            check(abs(body.midY - layout.height - center) < 1, "\(name) 光标相对文字居中")
+            check(abs(body.midY - first.midY - layout.height) < 0.01 && abs(last.midY - body.midY - layout.height) < 0.01, "\(name) 空行光标间距不变")
+        }
+    }
+
     // 打字时视图不能抖：拼音、上屏、中英文混排、表情都不该改变行高、滚动位置和下一行的位置
     let keep = model.selection
     let story = (1...120).map { $0 % 3 == 0 ? "" : "第 \($0) 段 green_leaf 观察" }.joined(separator: "\n") + "\n"
@@ -237,14 +266,30 @@ let demo: [(String, String, TitleSource, Bool, Double)] = [
     model.prefs.fontSize = 23
     for face in Face.allCases { model.prefs.face = face; try shot("face-\(face.rawValue)") }
     model.prefs.face = .system; model.prefs.fontSize = 17
+    // 极窄窗口、超大字号、收放侧栏时，正文必须仍可见，侧栏首选宽度不能被覆盖。
+    let width = model.prefs.sidebarWidth
+    model.prefs.sidebarWidth = 420; model.prefs.fontSize = 48
+    window.setFrame(NSRect(x: 50, y: 40, width: 620, height: 440), display: true)
+    spin(0.25)
+    check(text.visibleRect.width >= 380 && text.visibleRect.height > 280, "小窗口仍有可用编辑区 \(text.visibleRect)")
+    check(model.prefs.sidebarWidth == 420, "临时收窄不改侧栏设置")
+    try shot("compact")
+    model.prefs.sidebar = false; spin(0.2)
+    check(abs(model.pane!.scroll.frame.width - window.frame.width) < 2, "收起侧栏后正文撑满窗口")
+    model.prefs.sidebar = true; window.setFrame(small, display: true); spin(0.25)
+    check(abs(model.pane!.scroll.frame.width - (window.frame.width - 420)) < 2, "恢复窗口后记住侧栏宽度")
+    model.prefs.sidebarWidth = 210; model.prefs.fontSize = 23; model.prefs.theme = .plain; model.prefs.look = .dark
+    model.applyLook()
+    let caret = (text.string as NSString).range(of: "给薄荷浇水")
+    if caret.location != NSNotFound { text.setSelectedRange(NSRange(location: NSMaxRange(caret), length: 0)) }
+    try shot("plain-23")
+    model.prefs.sidebarWidth = width; model.prefs.fontSize = 17
     // 设置面板单独渲染
     model.prefs.theme = .sea; model.prefs.look = .light; model.applyLook()
     let panel = NSHostingView(rootView: SettingsView().environmentObject(model).background(Color(nsColor: .windowBackgroundColor)))
-    let holder = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 480), styleMask: .borderless, backing: .buffered, defer: false)
+    let holder = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 480), styleMask: .borderless, backing: .buffered, defer: false)
     holder.contentView = panel; panel.setFrameSize(panel.fittingSize); holder.setContentSize(panel.fittingSize); spin(0.3)
-    let image = panel.bitmapImageRepForCachingDisplay(in: panel.bounds)!
-    panel.cacheDisplay(in: panel.bounds, to: image)
-    try image.representation(using: .png, properties: [:])!.write(to: shots.appendingPathComponent("settings.png"))
+    try capture(panel, name: "settings")
 
     // 文字对比度
     func lum(_ c: Int) -> Double {
@@ -254,7 +299,7 @@ let demo: [(String, String, TitleSource, Bool, Double)] = [
     func ratio(_ a: Int, _ b: Int) -> Double { let x = lum(a), y = lum(b); return (max(x, y) + 0.05) / (min(x, y) + 0.05) }
     for theme in Theme.allCases { for dark in [false, true] {
         let p = theme.palette(dark)
-        for (name, a, b, need) in [("正文", p.ink, p.page, 7.0), ("次要/侧栏", p.dim, p.side, 4.5), ("次要/选中行", p.dim, p.row, 4.0), ("强调", p.accent, p.page, 4.5), ("标记", p.mark, p.page, 4.5), ("选区", p.ink, p.row, 7)] {
+        for (name, a, b, need) in [("正文", p.ink, p.page, 7.0), ("次要/侧栏", p.dim, p.side, 4.5), ("次要/选中行", p.dim, p.row, 4.5), ("搜索/选中行", p.accent, p.row, 4.5), ("强调", p.accent, p.page, 4.5), ("标记", p.mark, p.page, 4.5), ("选区", p.ink, p.row, 7)] {
             let r = ratio(a, b); if r < need { failures += 1; print(String(format: "✗ %@ %@ %@ 对比度 %.2f < %.1f", theme.name, dark ? "深" : "浅", name, r, need)) }
         }
     } }
@@ -262,7 +307,7 @@ let demo: [(String, String, TitleSource, Bool, Double)] = [
     try renderScenes(shots.appendingPathComponent("scenes.png").path)
 }
 MainActor.assumeIsolated {
-    NSApplication.shared.setActivationPolicy(.accessory)
+    NSApplication.shared.setActivationPolicy(.prohibited)
     do { try run() } catch { failures += 1; print("✗ \(error)") }
 }
 print(failures == 0 ? "界面测试通过" : "失败 \(failures) 项")

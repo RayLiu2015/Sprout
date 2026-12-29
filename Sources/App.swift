@@ -4,13 +4,6 @@ import UniformTypeIdentifiers
 
 extension AppModel {
     func focusEditor() { if let text = pane?.text { text.window?.makeFirstResponder(text) } }
-    func stepQuietly(_ way: Int) {
-        let list = ordered
-        guard !list.isEmpty else { return }
-        let at = selection.flatMap(list.firstIndex(of:)) ?? (way > 0 ? -1 : list.count)
-        let next = at + way
-        if list.indices.contains(next) { select(list[next], focus: false) }
-    }
     func formatJSON() { if pane?.text.formatJSON() != true { say("这不是完整的 JSON，没有改动") } }
 }
 
@@ -39,14 +32,22 @@ final class SproutWindow: NSWindow {
     let model: AppModel
     private(set) var window: NSWindow!
     private var watch: NSKeyValueObservation?
-    init(model: AppModel? = nil) { self.model = model ?? AppModel(); super.init() }
+    private let interactive: Bool
+    init(model: AppModel? = nil, interactive: Bool = true) {
+        self.model = model ?? AppModel()
+        self.interactive = interactive
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         do {
-            let broken = try model.open()
+            let status = try model.open()
             showWindow()
-            if broken > 0 { model.say("\(broken) 篇草稿的信息文件损坏，正文还在，已先标为私人") }
+            var notices = [String]()
+            if status.recovered > 0 { notices.append("\(status.recovered) 篇草稿缺少有效信息，已按私人处理。") }
+            if status.unreadable > 0 { notices.append("\(status.unreadable) 篇正文无法读取，已保留原文件。") }
+            if !notices.isEmpty { model.say(notices.joined()) }
         } catch {
             NSAlert(error: error).runModal()
             NSApp.terminate(nil)
@@ -64,17 +65,26 @@ final class SproutWindow: NSWindow {
         window.delegate = self
         window.contentView = NSHostingView(rootView: RootView().environmentObject(model))
         window.center()
-        window.setFrameAutosaveName("Sprout")
-        window.makeKeyAndOrderFront(nil)
+        if interactive {
+            window.setFrameAutosaveName("Sprout")
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            // 渲染测试不能抢用户的键盘焦点，或改写应用的窗口位置。
+            window.isRestorable = false
+            window.ignoresMouseEvents = true
+            window.animationBehavior = .none
+            window.alphaValue = 0
+            window.orderBack(nil)
+        }
         placeLights()
-        NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.async { self.model.focusEditor() }
     }
-    /// 红绿灯和 46 点高的顶栏对齐
+    /// 红绿灯和顶栏居中对齐
     private func placeLights() {
         for (i, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             guard let button = window.standardWindowButton(kind), let bar = button.superview else { continue }
-            button.setFrameOrigin(NSPoint(x: 16 + CGFloat(i) * 21, y: bar.bounds.height - 23 - button.frame.height / 2))
+            button.setFrameOrigin(NSPoint(x: 16 + CGFloat(i) * 21, y: bar.bounds.height - model.toolbarHeight / 2 - button.frame.height / 2))
         }
     }
     func windowDidResize(_ notification: Notification) { placeLights() }
@@ -181,8 +191,11 @@ final class SproutWindow: NSWindow {
         let d = model.current
         switch item.action {
         case #selector(share): item.state = d?.shared == true ? .on : .off
+        case #selector(reference): return d.map(model.canReference) ?? false
         case #selector(pin): item.state = d?.pinned == true ? .on : .off
-        case #selector(archive): item.title = d?.archived == true ? "放回草稿" : "归档"
+        case #selector(archive), #selector(trash):
+            if item.action == #selector(archive) { item.title = d?.archived == true ? "放回草稿" : "归档" }
+            return d.map { model.canMove($0.id) } ?? false
         case #selector(sidebar): item.state = model.prefs.sidebar ? .on : .off
         case #selector(wrap): item.state = model.prefs.wrap ? .on : .off
         case #selector(numbers): item.state = model.prefs.numbers ? .on : .off
