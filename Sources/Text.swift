@@ -1,5 +1,53 @@
 import Foundation
 
+enum Indentation {
+    static let unit = "    "
+    typealias Edit = (range: NSRange, replacement: String, selection: NSRange)
+
+    /// 将各行的前缀合成一次替换，选区和光标都按 AppKit 的 UTF-16 位置计算。
+    static func edit(in text: NSString, selection: NSRange, removing: Bool) -> Edit? {
+        let block = text.lineRange(for: selection)
+        let prefix = removing ? "" : unit
+        var start = selection.location, end = NSMaxRange(selection)
+        var replacement = "", copied = block.location
+        var line = block.location
+        repeat {
+            var next = 0, contentEnd = 0
+            text.getLineStart(nil, end: &next, contentsEnd: &contentEnd, for: NSRange(location: line, length: 0))
+            defer { line = next }
+            // 多行之间的空行保持空白，但光标所在的空行也能开始缩进。
+            if selection.length > 0 && line == contentEnd { continue }
+            let removed = removing ? leadingWidth(in: text, at: line) : 0
+            if removing && removed == 0 { continue }
+
+            replacement += text.substring(with: NSRange(location: copied, length: line - copied))
+            replacement += prefix
+            copied = line + removed
+
+            // 落在被删除的空格中的端点停在行首。
+            func shift(_ position: Int) -> Int {
+                position < line ? 0 : prefix.utf16.count - min(removed, position - line)
+            }
+            start += shift(selection.location)
+            end += shift(NSMaxRange(selection))
+        } while line < NSMaxRange(block)
+
+        guard copied != block.location || !replacement.isEmpty else { return nil }
+        let range = NSRange(location: block.location, length: copied - block.location)
+        return (range, replacement, NSRange(location: start, length: end - start))
+    }
+
+    private static func leadingWidth(in text: NSString, at start: Int) -> Int {
+        guard start < text.length else { return 0 }
+        if text.character(at: start) == 0x09 { return 1 }
+        var width = 0
+        while width < unit.utf16.count && start + width < text.length && text.character(at: start + width) == 0x20 {
+            width += 1
+        }
+        return width
+    }
+}
+
 /// 只改空白，保留键的顺序、重复键和数字原文（JSONSerialization 重写会丢这些）。
 func prettyJSON(_ text: String) -> String? {
     let input = Array(text.trimmed.utf8)

@@ -2,14 +2,14 @@
 
 一个原生 macOS 纯文本草稿本。随手记下一段文字，停笔后自动保存。按 ⌘P 可以跨草稿搜索，切回最近编辑过的草稿时会保留光标、滚动位置和撤销记录。
 
-[下载 1.1.0 · Apple Silicon](https://github.com/RayLiu2015/Sprout/releases/download/v1.1.0/Sprout-1.1.0-macos-arm64.zip) · [更新说明与 SHA-256 校验值](https://github.com/RayLiu2015/Sprout/releases/tag/v1.1.0)
+[下载 1.3.0 · Apple Silicon](https://github.com/RayLiu2015/Sprout/releases/download/v1.3.0/Sprout-1.3.0-macos-arm64.zip) · [更新说明与 SHA-256 校验值](https://github.com/RayLiu2015/Sprout/releases/tag/v1.3.0)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/Interface/plain-dark.png">
   <img src="Docs/Interface/field-light.png" alt="芒种草稿编辑器。左边按日期分组，右边正在编辑一篇阳台花园观察记录。">
 </picture>
 
-[芒种浅色](Docs/Interface/field-light.png) · [素纸深色](Docs/Interface/plain-dark.png) · [主题与设置](Docs/Interface/settings.png)
+[芒种浅色](Docs/Interface/field-light.png) · [素纸深色](Docs/Interface/plain-dark.png) · [主题与设置](Docs/Interface/settings.png) · [自定主题色](Docs/Interface/custom-color.png)
 
 ## 安装
 
@@ -20,9 +20,21 @@
 ## 写作和检索
 
 - 光标高度跟随字号，按汉字的视觉中心对齐。当前行有淡色底纹，底栏显示字数、行数、光标位置和保存状态。
+- 在正文按 Tab 将当前行缩进 4 个空格，按 ⇧Tab 退一级。选中文字时，缩进作用于选区所在的行。列表符号会随整行移动，回车续写列表时沿用当前缩进。
 - 输入多个词时用空格隔开。标题和正文可以分别匹配不同的词。用 ↑ ↓ 预览，回车打开，Esc 清空搜索。
 - 可以置顶常用草稿。归档保留正文，按 ⇧⌘T 依次找回最近归档的内容。旧版未记录归档时间时，依次参考编辑时间、创建时间。
-- 六个主题都有深浅两种外观。侧栏里的田野、鲸鱼等场景随当天写作量变化。喜欢干净界面可以选择「素纸」。
+
+## 主题与配色
+
+按 ⌘, 打开「主题与设置」。九款主题都支持浅色和深色。前两排与[便笺](https://github.com/RayLiu2015/Dayleaf)相同，依次是蓝猫、荷塘、花见、小鲸鱼、好梦、星际。第三排是芒种、像素、素纸。
+
+- 选好插画，在「主题色」一行点选十种纸色中的一种。比如选蓝猫再点薄荷绿，就能给睡着的蓝猫换一张薄荷绿的纸。
+- 点彩色圆环，拖动取色或输入六位 HEX 色值，对照浅色和深色预览后点「应用」。正文和侧栏会自动调整对比度。每款主题单独记住颜色，右侧回转箭头可恢复当前主题的原色。
+- 侧栏插画随当天写作量变化。关闭动画可保留静态插画，选择素纸可隐藏插画。
+
+从旧版升级时，猫窝、海盐、夜航分别对应蓝猫、小鲸鱼、星际。芒种草稿和便笺各自保存主题选择。
+
+## 常用快捷键
 
 | 快捷键 | 操作 |
 | --- | --- |
@@ -31,10 +43,11 @@
 | ⌘F / ⌥⌘F | 在当前草稿查找 / 替换 |
 | ⌘W / ⇧⌘T | 归档当前草稿 / 恢复最近归档 |
 | ⌘O / ⇧⌘S | 复制文本文件为草稿 / 导出为文件 |
+| Tab / ⇧Tab 或 ⌘] / ⌘[ | 增加缩进 / 减少缩进 |
 | ⌃⌘J | 格式化 JSON，保留数字原文和键顺序 |
 | ⌃⌘S / ⌥⌘Z | 收放侧栏 / 切换自动换行 |
 | ⌘+ / ⌘− / ⌘0 | 放大 / 缩小 / 恢复 17 pt |
-| ⌘, | 选择字体、主题、动画和标题生成方式 |
+| ⌘, | 选择字体、主题、配色、动画和标题生成方式 |
 
 ## 数据和隐私
 

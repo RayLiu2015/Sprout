@@ -149,27 +149,36 @@ final class DraftTextView: NSTextView {
         }
     }
     private func lines(_ range: NSRange) -> NSRange { source.lineRange(for: range) }
-    private func rewrite(_ range: NSRange, _ text: String, select: NSRange) {
-        guard shouldChangeText(in: range, replacementString: text) else { return }
+    @discardableResult private func rewrite(_ range: NSRange, _ text: String, select: NSRange) -> Bool {
+        guard shouldChangeText(in: range, replacementString: text) else { return false }
         textStorage?.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: typingAttributes))
         didChangeText()
         setSelectedRange(select)
         scrollRangeToVisible(select)
+        return true
     }
-    override func insertTab(_ sender: Any?) {
-        let at = selectedRange()
-        if at.length > 0, source.substring(with: at).contains("\n") { indent(sender) } else { super.insertTab(sender) }
-    }
+    override func insertTab(_ sender: Any?) { indent(sender) }
     override func insertBacktab(_ sender: Any?) { outdent(sender) }
-    private func eachLine(_ change: (String) -> String) {
-        let range = lines(selectedRange())
-        let text = source.substring(with: range)
-        let tail = text.hasSuffix("\n")
-        let new = (tail ? String(text.dropLast()) : text).components(separatedBy: "\n").map(change).joined(separator: "\n") + (tail ? "\n" : "")
-        rewrite(range, new, select: NSRange(location: range.location, length: (new as NSString).length - (tail ? 1 : 0)))
+    override func indent(_ sender: Any?) { changeIndent(removing: false) }
+    @objc func outdent(_ sender: Any?) { changeIndent(removing: true) }
+    private func changeIndent(removing: Bool) {
+        guard isEditable, !hasMarkedText(),
+              let edit = Indentation.edit(in: source, selection: selectedRange(), removing: removing) else { return }
+        breakUndoCoalescing()
+        applyIndent(edit)
     }
-    override func indent(_ sender: Any?) { eachLine { $0.isEmpty ? $0 : "    " + $0 } }
-    @objc func outdent(_ sender: Any?) { eachLine { $0.strip(#"^(\t| {1,4})"#) } }
+    private func applyIndent(_ edit: Indentation.Edit) {
+        // 系统撤销会选中被替换的前缀。将原选区和改动一起撤销，重做时也一样。
+        let inverse: Indentation.Edit = (NSRange(location: edit.range.location, length: edit.replacement.utf16.count),
+                                         source.substring(with: edit.range), selectedRange())
+        let undo = undoManager
+        undo?.disableUndoRegistration()
+        let changed = rewrite(edit.range, edit.replacement, select: edit.selection)
+        undo?.enableUndoRegistration()
+        if changed {
+            undo?.registerUndo(withTarget: self) { $0.applyIndent(inverse) }
+        }
+    }
     @objc func duplicateLine(_ sender: Any?) {
         let at = selectedRange(), range = lines(at)
         var text = source.substring(with: range)
@@ -386,10 +395,10 @@ final class Pane: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
     func textDidChange(_ notification: Notification) { ruler.refresh(); updatePosition() }
 
     func style(_ prefs: Prefs, _ dark: Bool) {
-        let palette = prefs.theme.palette(dark), font = prefs.face.font(prefs.fontSize)
+        let palette = prefs.palette(dark), font = prefs.face.font(prefs.fontSize)
         let spacing = NSMutableParagraphStyle()
         text.even.fit(font, spacing: (prefs.fontSize * 0.36).rounded())
-        spacing.defaultTabInterval = ("    " as NSString).size(withAttributes: [.font: font]).width
+        spacing.defaultTabInterval = (Indentation.unit as NSString).size(withAttributes: [.font: font]).width
         spacing.tabStops = []
         let look: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(palette.ink), .paragraphStyle: spacing]
         text.palette = palette

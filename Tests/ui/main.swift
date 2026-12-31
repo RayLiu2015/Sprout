@@ -103,6 +103,7 @@ let demo: [(String, String, TitleSource, Bool, Double)] = [
     check(text.string != "1. 第一步\n收尾", "切换后仍可撤销")
     text.undoManager?.redo()
     // 行操作
+    indentationTests(text, in: window)
     text.string = "a\nb\nc"; text.setSelectedRange(NSRange(location: 4, length: 0))
     text.moveLineUp(nil); check(text.string == "a\nc\nb", "末行上移 \(text.string.debugDescription)")
     text.moveLineDown(nil); check(text.string == "a\nb\nc", "下移 \(text.string.debugDescription)")
@@ -163,11 +164,27 @@ let demo: [(String, String, TitleSource, Bool, Double)] = [
     model.select(first); spin(0.3)
     text.setSelectedRange(NSRange(location: 0, length: 0))
 
-    for theme in Theme.allCases {
+    let themes = NSApp.mainMenu?.item(withTitle: "显示")?.submenu?.item(withTitle: "主题")?.submenu?.items ?? []
+    let names = ["蓝猫", "荷塘", "花见", "小鲸鱼", "好梦", "星际", "芒种", "像素", "素纸"]
+    check(themes.map(\.title) == names && Theme.allCases.map(\.name) == names, "主题菜单与设置顺序一致")
+    let paper = Theme.allCases.prefix(6).map { $0.palette($0 == .night).side }
+    check(paper == [0xFFF0BD, 0xDCEDCF, 0xFFE2DE, 0xD8EEFF, 0xEAE0FF, 0x272745], "六款插画沿用便笺的默认纸色")
+    let beforeTheme = text.string
+    for (index, theme) in Theme.allCases.enumerated() {
+        if themes.indices.contains(index), let action = themes[index].action {
+            let item = themes[index]
+            check(NSApp.sendAction(action, to: item.target, from: item) && model.prefs.theme == theme, "菜单切换到\(theme.name)")
+            for entry in themes { _ = app.validateMenuItem(entry) }
+            check(themes.filter { $0.state == .on } == [item], "菜单只勾选当前主题")
+        }
         for dark in [false, true] {
-            model.prefs.theme = theme; model.prefs.look = dark ? .dark : .light
+            model.prefs.look = dark ? .dark : .light
             model.applyLook()
             try shot(theme.rawValue + (dark ? "-dark" : "-light"))
+            let saved = Prefs.load(home.appendingPathComponent("settings.json"))
+            check(saved?.theme == theme && saved?.look == model.prefs.look && model.dark == dark, "\(theme.name) 外观选择持久化")
+            check(text.palette.page == theme.palette(dark).page && text.string == beforeTheme && !model.unsaved,
+                  "\(theme.name) 只更新配色，正文不变")
         }
     }
     // 系统光标取 usedRect，首行、正文和回车后的空行都应随字号缩放，不占用行距。
@@ -285,11 +302,34 @@ let demo: [(String, String, TitleSource, Bool, Double)] = [
     try shot("plain-23")
     model.prefs.sidebarWidth = width; model.prefs.fontSize = 17
     // 设置面板单独渲染
-    model.prefs.theme = .sea; model.prefs.look = .light; model.applyLook()
+    model.prefs.theme = .cat; model.prefs.look = .light; model.applyLook()
     let panel = NSHostingView(rootView: SettingsView().environmentObject(model).background(Color(nsColor: .windowBackgroundColor)))
     let holder = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 480), styleMask: .borderless, backing: .buffered, defer: false)
+    holder.isRestorable = false; holder.ignoresMouseEvents = true; holder.alphaValue = 0
+    holder.animationBehavior = .none; holder.orderBack(nil)
     holder.contentView = panel; panel.setFrameSize(panel.fittingSize); holder.setContentSize(panel.fittingSize); spin(0.3)
     try capture(panel, name: "settings")
+    model.prefs.theme = .night; model.prefs.look = .dark; model.applyLook()
+    spin(0.25)
+    try capture(panel, name: "settings-dark")
+    // 真实分发点击，检查每张卡片的可点区域、正文颜色以及选区。
+    let selected = text.selectedRange()
+    func click(_ x: CGFloat, _ y: CGFloat) {
+        let center = NSPoint(x: x, y: y)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            holder.sendEvent(NSEvent.mouseEvent(with: type, location: panel.convert(center, to: nil), modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: holder.windowNumber,
+                                                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+        }
+        spin()
+    }
+    for (i, theme) in Theme.allCases.enumerated() {
+        click(CGFloat(83 + 137 * (i % 3)), CGFloat(104 + 86 * (i / 3)))
+        check(model.prefs.theme == theme && text.palette.page == theme.palette(true).page, "点选\(theme.name)后更新编辑区")
+        check(text.selectedRange() == selected && model.prefs.look == .dark && !model.prefs.motion, "切换主题保留光标、深浅色和动画设置")
+    }
+    try testThemeColors(model, panel: panel, click: click, shot: shot)
+    holder.orderOut(nil)
 
     // 文字对比度
     func lum(_ c: Int) -> Double {
@@ -297,12 +337,25 @@ let demo: [(String, String, TitleSource, Bool, Double)] = [
         return 0.2126 * f(c >> 16) + 0.7152 * f(c >> 8) + 0.0722 * f(c)
     }
     func ratio(_ a: Int, _ b: Int) -> Double { let x = lum(a), y = lum(b); return (max(x, y) + 0.05) / (min(x, y) + 0.05) }
-    for theme in Theme.allCases { for dark in [false, true] {
-        let p = theme.palette(dark)
-        for (name, a, b, need) in [("正文", p.ink, p.page, 7.0), ("次要/侧栏", p.dim, p.side, 4.5), ("次要/选中行", p.dim, p.row, 4.5), ("搜索/选中行", p.accent, p.row, 4.5), ("强调", p.accent, p.page, 4.5), ("标记", p.mark, p.page, 4.5), ("选区", p.ink, p.row, 7)] {
-            let r = ratio(a, b); if r < need { failures += 1; print(String(format: "✗ %@ %@ %@ 对比度 %.2f < %.1f", theme.name, dark ? "深" : "浅", name, r, need)) }
+    func checkContrast(_ p: Palette, _ label: String, _ dark: Bool) {
+        for (name, a, b, need) in [("正文", p.ink, p.page, 7.0), ("主题名称", p.ink, p.side, 7), ("选中标记", p.accent, p.side, 4.5),
+                                  ("次要/侧栏", p.dim, p.side, 4.5), ("次要/选中行", p.dim, p.row, 4.5), ("搜索/选中行", p.accent, p.row, 4.5),
+                                  ("强调", p.accent, p.page, 4.5), ("标记", p.mark, p.page, 4.5), ("选区", p.ink, p.row, 7)] {
+            let r = ratio(a, b); if r < need { failures += 1; print(String(format: "✗ %@ %@ %@ 对比度 %.2f < %.1f", label, dark ? "深" : "浅", name, r, need)) }
         }
-    } }
+    }
+    for dark in [false, true] {
+        for theme in Theme.allCases { checkContrast(theme.palette(dark), theme.name, dark) }
+        for preset in PaperColor.presets { checkContrast(dark ? preset.dark : preset.light, preset.name, dark) }
+        for r in stride(from: 0, through: 255, by: 51) {
+            for g in stride(from: 0, through: 255, by: 51) {
+                for b in stride(from: 0, through: 255, by: 51) {
+                    let sample = ColorSample(r << 16 | g << 8 | b)
+                    checkContrast(sample.palette(dark), sample.hex, dark)
+                }
+            }
+        }
+    }
     check(app.applicationShouldTerminate(NSApp) == .terminateNow, "正常退出")
     try renderScenes(shots.appendingPathComponent("scenes.png").path)
 }

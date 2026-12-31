@@ -7,6 +7,24 @@ import AppKit
     defer { try? fm.removeItem(at: root) }
     let store = DraftStore(root: root)
     try store.prepare()
+    let settings = root.appendingPathComponent("settings.json")
+    let previous: [String: Theme] = ["field": .field, "sea": .sea, "cat": .cat, "night": .night, "pixel": .pixel, "plain": .plain]
+    for (key, theme) in previous {
+        let legacy: [String: Any] = ["theme": key, "look": "dark", "fontSize": 23, "motion": false]
+        try JSONSerialization.data(withJSONObject: legacy).write(to: settings)
+        let loaded = Prefs.load(settings)
+        check(loaded?.theme == theme && loaded?.look == .dark && loaded?.fontSize == 23 && loaded?.motion == false &&
+              loaded?.themeColors.isEmpty == true && loaded?.palette(true) == theme.palette(true),
+              "升级后保留原有 \(key) 主题和独立外观选项")
+    }
+    let badColors: [String: Any] = ["cat": -1, "moon": 0x1000000, "frog": "green", "night": true, "sea": 0, "plain": 0x123456]
+    for value in [badColors, "invalid"] as [Any] {
+        try JSONSerialization.data(withJSONObject: ["theme": "plain", "fontSize": 21, "themeColors": value]).write(to: settings)
+        let loaded = Prefs.load(settings)
+        let valid = value is String ? [:] : ["plain": 0x123456, "sea": 0]
+        check(loaded?.theme == .plain && loaded?.fontSize == 21 && loaded?.themeColors == valid,
+              "跳过损坏的色值，保留有效颜色和其他偏好")
+    }
     var prefs = Prefs()
     prefs.engine = .rules; prefs.motion = false
     try JSONEncoder().encode(prefs).write(to: root.appendingPathComponent("settings.json"))
@@ -107,9 +125,27 @@ import AppKit
     model.trash(stays); model.hush()
     check(model.drafts.contains { $0.id == stays } && store.text(stays) == "仍应保留的内容", "移入废纸篓失败后保留原文")
     check(staged.map { !fm.fileExists(atPath: $0.path) } == true, "失败后不遗留私人草稿的临时副本")
+    model.create(shared: false, body: "清单\n- 浇水")
+    let list = model.selection!
+    let editor = model.pane!.text
+    editor.setSelectedRange(NSRange(location: 7, length: 0))
+    editor.insertTab(nil)
+    spin(0.7)
+    check(!model.unsaved && store.text(list) == "清单\n    - 浇水", "缩进后自动保存")
+    model.prefs.theme = .moon
+    model.prefs.themeColor = 0x5E64DA
+    model.prefs.theme = .cat
+    model.prefs.themeColor = 0xBCF1E9
+    check(editor.undoManager?.canUndo == true, "切换颜色保留编辑撤销记录")
     check(model.close(), "临时资料库可正常退出")
     let reopened = AppModel(store: store)
     _ = try reopened.open()
+    check(reopened.pane(for: list).text.string == "清单\n    - 浇水", "重新打开保留列表缩进")
+    check(reopened.prefs.theme == .cat && reopened.prefs.themeColor == 0xBCF1E9 &&
+          reopened.pane(for: list).text.palette == PaperColor.presets[7].light, "重新打开后编辑区沿用纸色")
+    reopened.prefs.theme = .moon
+    check(reopened.prefs.themeColor == 0x5E64DA && reopened.pane(for: list).text.palette == ColorSample(0x5E64DA).palette(false),
+          "重新打开后切换主题恢复自定色")
     check(reopened.drafts.contains { $0.id == imported && !$0.shared }, "重新打开后仍保留私人状态")
     check(reopened.drafts.contains { $0.id == newer && $0.archivedAt != nil }, "归档时间可以持久保存")
     check(reopened.drafts.contains { $0.id == stays } && !reopened.drafts.contains { $0.id == gone }, "重启后正确恢复移入废纸篓的结果")

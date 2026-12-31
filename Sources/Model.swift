@@ -4,6 +4,7 @@ import SwiftUI
 
 struct Prefs: Codable, Equatable {
     var theme = Theme.field
+    var themeColors: [String: Int] = [:]
     var look = Look.system
     var face = Face.system
     var fontSize = 17.0
@@ -17,10 +18,17 @@ struct Prefs: Codable, Equatable {
 
     /// 用默认值补齐缺的字段，以后加设置项时旧文件仍可读。
     static func load(_ url: URL) -> Prefs? {
-        guard let data = try? Data(contentsOf: url), let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let base = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Prefs())) as? [String: Any],
-              let merged = try? JSONSerialization.data(withJSONObject: base.merging(saved) { $1 }) else { return nil }
-        guard var prefs = try? JSONDecoder().decode(Prefs.self, from: merged) else { return nil }
+        guard let data = try? Data(contentsOf: url), var saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let base = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Prefs())) as? [String: Any] else { return nil }
+        // 单个色值损坏时保留其他主题、外观和字号。
+        let colors = saved["themeColors"] as? [String: Any] ?? [:]
+        saved["themeColors"] = colors.compactMapValues { value -> Int? in
+            guard let rgb = value as? Int, CFGetTypeID(value as CFTypeRef) != CFBooleanGetTypeID(),
+                  (0...0xFFFFFF).contains(rgb) else { return nil }
+            return rgb
+        }
+        guard let merged = try? JSONSerialization.data(withJSONObject: base.merging(saved) { $1 }),
+              var prefs = try? JSONDecoder().decode(Prefs.self, from: merged) else { return nil }
         prefs.fontSize = min(48, max(10, prefs.fontSize.rounded()))
         prefs.sidebarWidth = min(420, max(210, prefs.sidebarWidth))
         return prefs
@@ -81,7 +89,7 @@ struct Toast: Identifiable {
     private var today = dayKey(Date())
 
     init(store: DraftStore = .local) { self.store = store }
-    var palette: Palette { prefs.theme.palette(dark) }
+    var palette: Palette { prefs.palette(dark) }
     var scale: CGFloat { Face.scale(prefs.fontSize) }
     var toolbarHeight: CGFloat { 52 }
     var footerHeight: CGFloat { max(34, (30 * scale).rounded()) }

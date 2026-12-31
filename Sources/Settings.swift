@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
+    @State private var choosingColor = false
     private var engineNote: String {
         switch model.prefs.engine {
         case .local:
@@ -22,8 +23,19 @@ struct SettingsView: View {
                 Options(selection: $model.prefs.look, choices: Look.allCases, label: \.label)
                     .frame(width: 230).accessibilityLabel("外观")
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
-                ForEach(Theme.allCases) { ThemeCard(theme: $0) }
+            if choosingColor {
+                ThemeColorEditor(theme: model.prefs.theme, initial: model.prefs.themeColor) { color in
+                    if let color { model.prefs.themeColor = color }
+                    choosingColor = false
+                }
+                .id(model.prefs.theme)
+            } else {
+                VStack(spacing: 12) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 9) {
+                        ForEach(Theme.allCases) { ThemeCard(theme: $0) }
+                    }
+                    ThemeSwatches { choosingColor = true }
+                }
             }
             Color(p.line).frame(height: 1)
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 13) {
@@ -102,43 +114,56 @@ private struct Options<Value: Hashable>: View {
 private struct ThemeCard: View {
     @EnvironmentObject var model: AppModel
     let theme: Theme
+
     var body: some View {
-        let p = theme.palette(model.dark), on = model.prefs.theme == theme
+        // 星际的小画沿用便笺的星夜蓝。正文仍然跟随编辑器的深浅色设置。
+        let dark = model.dark || (theme == .night && model.prefs.themeColors[theme.rawValue] == nil)
+        let p = model.prefs.palette(dark, for: theme), on = model.prefs.theme == theme
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         Button { model.prefs.theme = theme } label: {
-            VStack(spacing: 6) {
-                ZStack {
-                    Color(p.side)
-                    if theme == .plain {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach([54, 76, 36], id: \.self) { width in
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(Color(width == 54 ? p.accent : p.dim).opacity(0.66))
-                                    .frame(width: CGFloat(width), height: 3)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Color(p.page))).padding(9)
-                    } else {
-                        SceneView(theme: theme, dark: model.dark, stage: 3, moving: false)
-                            .frame(width: 208, height: 104).scaleEffect(0.61).frame(width: 124, height: 63)
-                    }
-                }
-                .frame(height: 63).clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(Color(on ? p.accent : p.dim).opacity(on ? 1 : 0.18), lineWidth: on ? 2 : 1)
-                }
-                Text(theme.name).font(model.ui(12, on ? .semibold : .regular, grow: false))
-                    .foregroundStyle(Color(on ? model.palette.accent : model.palette.ink))
+            VStack(spacing: 0) {
+                artwork(dark, p)
+                    .frame(maxWidth: .infinity).frame(height: 52).clipped()
+                Text(theme.name)
+                    .font(model.ui(12, on ? .semibold : .medium, grow: false))
+                    .foregroundStyle(Color(p.ink))
                     .overlay(alignment: .trailing) {
                         if on {
                             Image(systemName: "checkmark.circle.fill").font(.system(size: 11))
                                 .foregroundStyle(Color(p.accent)).offset(x: 16)
                         }
                     }
+                    .frame(height: 23).padding(.bottom, 2)
             }
+            .background(Color(p.side)).clipShape(shape)
+            .overlay(shape.strokeBorder(Color(on ? p.accent : p.dim).opacity(on ? 1 : 0.14), lineWidth: on ? 2 : 1))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(theme.name)主题").accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    @ViewBuilder private func artwork(_ dark: Bool, _ p: Palette) -> some View {
+        switch theme {
+        case .cat, .frog, .rabbit, .sea, .moon, .night:
+            Canvas { context, size in
+                DayleafArt.draw(theme, in: context, at: CGPoint(x: size.width / 2, y: size.height / 2 + 2),
+                                height: size.height, dark: dark)
+            }
+        case .field, .pixel:
+            SceneView(theme: theme, dark: dark, stage: 3, moving: false)
+                .frame(width: 256, height: 104).scaleEffect(0.5).frame(width: 124, height: 52)
+        case .plain:
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach([48, 64, 32], id: \.self) { width in
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color(width == 48 ? p.accent : p.dim).opacity(0.66))
+                        .frame(width: CGFloat(width), height: 3)
+                }
+            }
+            .frame(width: 88, height: 37)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Color(p.page)))
+            .padding(.top, 6)
+        }
     }
 }

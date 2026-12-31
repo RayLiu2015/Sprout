@@ -18,6 +18,9 @@ struct SceneView: View {
                 case .field: scene.field()
                 case .sea: scene.sea()
                 case .cat: scene.cat()
+                case .frog: scene.pond()
+                case .rabbit: scene.blossom()
+                case .moon: scene.dream()
                 case .night: scene.night()
                 case .pixel: scene.pixel()
                 case .plain: break
@@ -165,18 +168,114 @@ private struct Scene {
         disc(x - 7, y - 30 + dip, 0.6, 0x23301F)
     }
 
-    // MARK: 海盐
+    private func illustration(_ theme: Theme, x: CGFloat, y: CGFloat, height: CGFloat) {
+        DayleafArt.draw(theme, in: g, at: CGPoint(x: x, y: y), height: height, dark: dark, stage: stage, time: t)
+    }
+
+    // MARK: 荷塘
+    func pond() {
+        if dark { stars(14, below: h * 0.5) }
+        fill(hill(h * 0.55, 4, w * 0.8, 1.2), pick(0xACD6A0, 0x254739))
+        fill(hill(h * 0.65, 1.5, 120, t * 0.4), pick(0xA2DBCD, 0x24534E))
+        fill(hill(h * 0.87, 2, 95, -t * 0.5), pick(0x7ECABC, 0x1D4644))
+        for i in 0..<6 {
+            let x = w * CGFloat((i * 39 + 4) % 97) / 100 + 3 * CGFloat(sin(t + Double(i)))
+            let y = h * 0.72 + CGFloat(i * 17 % 26)
+            fill(oval(x, y, 9, 1), pick(0xE1F9E8, 0x81CCC1), 0.6)
+        }
+        lotus(w - 26, h * 0.77, size: 1, bloom: stage >= 3)
+        lotus(19, h * 0.91, size: 0.78, bloom: stage >= 4)
+        illustration(.frog, x: w / 2, y: h * 0.49 + 1.3 * CGFloat(sin(t)), height: h * 0.92)
+    }
+
+    private func lotus(_ x: CGFloat, _ y: CGFloat, size k: CGFloat, bloom: Bool) {
+        let green = pick(0x599857, 0x497957)
+        fill(oval(x, y, 24 * k, 5 * k), green)
+        fill(oval(x, y - 2, 22 * k, 4 * k), pick(0x86C46D, 0x629863))
+        let sway = 2 * CGFloat(sin(t * 0.9 + Double(x)))
+        let bud = CGPoint(x: x + sway, y: y - 14 * k)
+        stroke(curve(CGPoint(x: x - 2, y: y), CGPoint(x: x + 2, y: y - 7), bud), green, 2 * k)
+        let petals: [CGFloat] = bloom ? [-1, -0.5, 0, 0.5, 1] : [0]
+        for lean in petals {
+            let dx = lean * 14 * k, dy = (18 - abs(lean) * 11) * k
+            let tip = CGPoint(x: bud.x + dx, y: bud.y - dy)
+            fill(Path { p in
+                p.move(to: bud)
+                p.addQuadCurve(to: tip, control: CGPoint(x: bud.x + dx / 2 - dy * 0.48, y: bud.y - dy / 2 - dx * 0.48))
+                p.addQuadCurve(to: bud, control: CGPoint(x: bud.x + dx / 2 + dy * 0.48, y: bud.y - dy / 2 + dx * 0.48))
+            }, abs(lean) == 1 ? 0xEE839C : lean == 0 ? 0xFFD8DE : 0xFFAABC)
+        }
+        if bloom { disc(bud.x, bud.y - 3, 2.8 * k, 0xFFD36C) }
+    }
+
+    // MARK: 花见
+    func blossom() {
+        if dark { stars(12, below: h * 0.55) }
+        fill(hill(h * 0.68, 6, w * 0.78, 2.6), pick(0xF1BCC1, 0x5B3045))
+        fill(hill(h * 0.84, 4, w * 0.9, 0), pick(0xECB0B1, 0x482639))
+        // 两角的枝叶给中间的兔子留出空间。
+        for side: CGFloat in [-1, 1] {
+            let x = side < 0 ? CGFloat(0) : w
+            let y: CGFloat = side < 0 ? 13 : 8
+            stroke(curve(CGPoint(x: x, y: y), CGPoint(x: x - 28 * side, y: y + 1),
+                         CGPoint(x: x - 46 * side, y: y + 17)), pick(0x976251, 0xB88783), 2.8)
+            for i in 0..<4 {
+                let bx = x - CGFloat(6 + 12 * i) * side
+                let by = y + CGFloat(i * i) * 1.55
+                fill(oval(bx + 4 * side, by + 4, 6, 3), pick(0x8CA866, 0x6F8A6B))
+                if i == 1 || i == 3 {
+                    for n in 0..<5 {
+                        let a = CGFloat(n) * .pi * 0.4
+                        disc(bx + 4.5 * cos(a), by + 4.5 * sin(a), 4, pick(0xFFF7F6, 0xEAB8C9))
+                    }
+                    disc(bx, by, 2.6, 0xF59E84)
+                }
+            }
+        }
+        for i in 0..<(stage == 4 ? 17 : 4) {
+            let x = CGFloat((i * 41 + 14) % 103) / 103 * w + 9 * CGFloat(sin(t + Double(i)))
+            let y = CGFloat((Double(i) * 36.6 + t * (6 + Double(i % 4))).truncatingRemainder(dividingBy: Double(h) + 8)) - 4
+            let tilt = sin(t * 0.9 + Double(i)) * 0.95
+            let petal = oval(0, 0, 3.2, 1.7).applying(CGAffineTransform(translationX: x, y: y).rotated(by: tilt))
+            fill(petal, pick(0xED91A5, 0xF4B1CA), 0.85)
+        }
+        illustration(.rabbit, x: w / 2, y: h * 0.53, height: h * 0.92)
+    }
+
+    // MARK: 好梦
+    func dream() {
+        stars(15 + stage * 3, below: h * 0.8)
+        for i in 0..<(stage == 4 ? 2 : 1) {
+            let y = h * (i == 0 ? 0.92 : 1.05)
+            let radius = CGFloat(i == 0 ? 22 : 28)
+            let count = Int(ceil(w / radius))
+            let color = i == 0 ? pick(0xD2BFEE, 0x483961) : pick(0xF5EFFF, 0x695889)
+            for j in -1...count {
+                let phase = Double(j) * 1.7 + Double(i)
+                let x = CGFloat(j) * radius + CGFloat(sin(t * 0.35 + phase)) * 4
+                disc(x, y + 5 * CGFloat(cos(phase)), radius * (1 + 0.18 * CGFloat(sin(phase))), color)
+            }
+        }
+        let center = h * 0.43 + CGFloat(sin(t * 0.8)) * 1.7
+        disc(w * 0.5, center, 37, 0xFFDD98, 0.14)
+        illustration(.moon, x: w / 2, y: center, height: h * 0.88)
+    }
+
+    // MARK: 小鲸鱼
     func sea() {
-        if dark { stars(18, below: h * 0.5); moon(36, 22, 10) }
+        let skyX = min(38, w * 0.105)
+        if dark { stars(18, below: h * 0.5); moon(skyX, 18, 10) }
         else {
-            disc(38, 24, 12, 0xF7B24A)
-            cloud(w * 0.5 + 10 * CGFloat(sin(t * 0.08)), 20, 1); cloud(w * 0.24, 40, 0.7)
+            disc(skyX, 18, 11, 0xF7B24A)
+            cloud(w * 0.64 + 7 * CGFloat(sin(t * 0.08)), 15, 0.8)
+            cloud(skyX + 2, 47, 0.66)
         }
         let level = h * 0.62
         fill(hill(level - 4, 2.2, 88, t * 0.5), pick(0xA5CEE0, 0x1B4460))
-        lighthouse(w - 32, level + 4)
-        let rise: [CGFloat] = [70, 24, 15, 9, 6]
-        whale(w * 0.40 + 5 * CGFloat(sin(t * 0.3)), level - 26 + rise[stage] + 2 * CGFloat(sin(t * 1.1)))
+        if stage >= 2 { lighthouse(w - 32, level + 4) }
+        let x = w * (stage >= 2 ? 0.43 : 0.5) + 3 * CGFloat(sin(t * 0.6))
+        let y = h * 0.43 + 2 * CGFloat(sin(t * 1.1))
+        illustration(.sea, x: x, y: y, height: h * 0.84)
         fill(hill(level + 9, 2.6, 70, -t * 0.8), pick(0x62A9C8, 0x1C5472))
         fill(hill(level + 21, 2.4, 96, t * 0.7 + 1), pick(0x3486AB, 0x17465F))
         for i in 0..<4 {
@@ -203,49 +302,12 @@ private struct Scene {
         fill(Path(CGRect(x: x - 7, y: y - 42, width: 14, height: 2.4)), pick(0x24485A, 0x0E1C2A))
         fill(poly([(x - 6, y - 51), (x, y - 58), (x + 6, y - 51)]), pick(0x24485A, 0x4B6E84))
     }
-    private func whale(_ cx: CGFloat, _ top: CGFloat) {
-        let x = cx - 44, y = top
-        func q(_ a: CGFloat, _ b: CGFloat) -> CGPoint { CGPoint(x: x + a, y: y + b) }
-        let body = Path { p in
-            p.move(to: q(2, 28))
-            p.addCurve(to: q(40, 5), control1: q(2, 12), control2: q(20, 4))
-            p.addCurve(to: q(76, 19), control1: q(58, 6), control2: q(66, 19))
-            p.addCurve(to: q(74, 2), control1: q(80, 16), control2: q(76, 8))
-            p.addCurve(to: q(87, 9), control1: q(81, 1), control2: q(86, 4))
-            p.addCurve(to: q(101, 7), control1: q(90, 5), control2: q(96, 4))
-            p.addCurve(to: q(87, 22), control1: q(99, 15), control2: q(94, 20))
-            p.addCurve(to: q(40, 47), control1: q(82, 38), control2: q(64, 47))
-            p.addCurve(to: q(2, 28), control1: q(16, 47), control2: q(2, 41))
-        }
-        fill(body, pick(0x2C5F84, 0x5C93B8))
-        var inner = g
-        inner.clip(to: body)
-        inner.fill(oval(x + 26, y + 46, 40, 16), with: .color(Color(pick(0xE4F1F6, 0xCFE2EC))))
-        for i in 0..<4 {
-            let bx = x + 8 + CGFloat(i) * 9
-            inner.stroke(curve(CGPoint(x: bx, y: y + 35), CGPoint(x: bx + 1, y: y + 40), CGPoint(x: bx + 6, y: y + 46)), with: .color(Color(0x7FA9BF).opacity(0.8)), lineWidth: 1)
-        }
-        let blink = t.truncatingRemainder(dividingBy: 4.3) < 0.16
-        if blink { stroke(Path { $0.move(to: q(15, 24)); $0.addLine(to: q(20, 24)) }, 0x10263A, 1.4) }
-        else { disc(x + 17.5, y + 24, 2.3, 0x10263A); disc(x + 18.3, y + 23.2, 0.8, 0xFFFFFF) }
-        disc(x + 23, y + 29, 2.6, 0xF39A86, 0.75)
-        stroke(curve(q(5, 30), q(9, 34), q(15, 31)), 0x10263A, 1.2)
-        guard stage >= 3 else { return }
-        let puff = CGFloat(0.8 + 0.2 * sin(t * 3)), water = pick(0x5DB4D8, 0x9ADCF5)
-        for side: CGFloat in [-1, 1] {
-            stroke(Path { p in
-                p.move(to: q(34, 4))
-                p.addCurve(to: q(34 + side * 11, -7), control1: q(34 + side, -20 * puff), control2: q(34 + side * 10, -20 * puff))
-            }, water, 2.2)
-        }
-        for i in 0..<3 { disc(x + 34 + CGFloat(i - 1) * 9, y - 17 * puff - CGFloat(i % 2) * 3, 1.3, water) }
-    }
 
-    // MARK: 猫窝
+    // MARK: 蓝猫
     func cat() {
         let floor = h * 0.82
         let win = CGRect(x: w - 78, y: 8, width: 60, height: 50)
-        fill(Path(roundedRect: win.insetBy(dx: -4, dy: -4), cornerRadius: 5), pick(0xFFFFFF, 0x55405C))
+        fill(Path(roundedRect: win.insetBy(dx: -4, dy: -4), cornerRadius: 5), pick(0xFFFFFF, 0x685451))
         fill(Path(roundedRect: win, cornerRadius: 2), pick(0xB9DDEC, 0x171D3E))
         if dark {
             for i in 0..<6 { disc(win.minX + 6 + CGFloat(i * 37 % 50), win.minY + 6 + CGFloat(i * 23 % 38), 0.9, 0xFFFFFF, 0.4 + 0.5 * abs(sin(t * 0.8 + Double(i)))) }
@@ -257,10 +319,10 @@ private struct Scene {
             inner.fill(oval(win.minX + 16, win.maxY + 6, 34, 18), with: .color(Color(0x93C08A)))
             inner.fill(oval(win.maxX - 4, win.maxY + 8, 28, 16), with: .color(Color(0x7BAF78)))
         }
-        let frame = pick(0xFFFFFF, 0x55405C)
+        let frame = pick(0xFFFFFF, 0x685451)
         fill(Path(CGRect(x: win.midX - 1.2, y: win.minY, width: 2.4, height: win.height)), frame)
         fill(Path(CGRect(x: win.minX, y: win.midY - 1.2, width: win.width, height: 2.4)), frame)
-        fill(Path(CGRect(x: 0, y: floor, width: w, height: h - floor)), pick(0xDDB3BC, 0x3A2941))
+        fill(Path(CGRect(x: 0, y: floor, width: w, height: h - floor)), pick(0xF0CB92, 0x513B2C))
         // 窗下的一盆绿萝
         let px = w - 34
         for (dx, dy): (CGFloat, CGFloat) in [(-11, -20), (10, -22), (-4, -27), (6, -14)] {
@@ -268,89 +330,19 @@ private struct Scene {
             fill(oval(px + dx, floor + dy, 4.4, 3), pick(0x5C9A62, 0x5F9A6C))
         }
         fill(poly([(px - 9, floor - 9), (px + 9, floor - 9), (px + 6.5, floor + 5), (px - 6.5, floor + 5)]), pick(0xC4623C, 0xA9573B))
-        let cx = w * 0.34
-        fill(oval(cx, floor + 5, 50, 9), pick(0xB44B6E, 0x8A3E62))
-        fill(oval(cx, floor + 2.5, 45, 6), pick(0xD87F9B, 0xAD5B80))
-        kitty(cx, floor + 3)
-    }
-    private func kitty(_ x: CGFloat, _ y: CGFloat) {
-        let coat = 0xEE9F4E, stripe = 0xC8702A, cream = 0xFFF1DF, ink = 0x4A2A22
-        let sitting = stage >= 2
-        let wag = CGFloat(sin(t * (stage >= 3 ? 2.6 : 1.1)))
-        // 尾巴
-        stroke(Path { p in
-            if sitting {
-                p.move(to: CGPoint(x: x + 14, y: y - 5))
-                p.addCurve(to: CGPoint(x: x + 33 + wag * 4, y: y - 27), control1: CGPoint(x: x + 34, y: y - 2), control2: CGPoint(x: x + 25 + wag * 2, y: y - 18))
-            } else {
-                p.move(to: CGPoint(x: x + 30, y: y - 8))
-                p.addQuadCurve(to: CGPoint(x: x + 2, y: y - 2 + wag), control: CGPoint(x: x + 38, y: y + 5))
-            }
-        }, stripe, 6)
-        let breath = CGFloat(sin(t * 1.4)) * 0.8
-        let head: CGPoint
-        if sitting {
-            fill(Path { p in
-                p.move(to: CGPoint(x: x - 17, y: y))
-                p.addCurve(to: CGPoint(x: x, y: y - 40), control1: CGPoint(x: x - 20, y: y - 20), control2: CGPoint(x: x - 12, y: y - 40))
-                p.addCurve(to: CGPoint(x: x + 19, y: y), control1: CGPoint(x: x + 12, y: y - 40), control2: CGPoint(x: x + 23, y: y - 18))
-                p.closeSubpath()
-            }, coat)
-            fill(oval(x - 2, y - 14, 8.5, 13), cream)
-            for i in 0..<2 { stroke(curve(CGPoint(x: x + 18, y: y - 12 - CGFloat(i) * 8), CGPoint(x: x + 14, y: y - 13 - CGFloat(i) * 8), CGPoint(x: x + 11, y: y - 11 - CGFloat(i) * 8)), stripe, 2.2) }
-            fill(oval(x - 7, y - 1, 6, 3.4), cream); fill(oval(x + 5, y - 1, 6, 3.4), cream)
-            head = CGPoint(x: x - 1, y: y - 45 + breath * 0.5)
-        } else {
-            fill(oval(x + 4, y - 13 - breath * 0.6, 32, 16 + breath * 0.6), coat)
-            for i in 0..<3 { stroke(curve(CGPoint(x: x + 6 + CGFloat(i) * 8, y: y - 28), CGPoint(x: x + 9 + CGFloat(i) * 8, y: y - 24), CGPoint(x: x + 8 + CGFloat(i) * 8, y: y - 19)), stripe, 2.4) }
-            head = CGPoint(x: x - 20, y: y - 14 + breath * 0.4)
-        }
-        let a = head.x, b = head.y
-        for side: CGFloat in [-1, 1] {
-            fill(poly([(a + side * 15, b - 4), (a + side * 13, b - 20), (a + side * 3, b - 12)]), coat)
-            fill(poly([(a + side * 12.6, b - 8), (a + side * 11.6, b - 16), (a + side * 6, b - 11.5)]), 0xF7B8A8)
-        }
-        fill(oval(a, b, 16.5, 13.5), coat)
-        for i in -1...1 { stroke(Path { $0.move(to: CGPoint(x: a + CGFloat(i) * 4.5, y: b - 12.5)); $0.addLine(to: CGPoint(x: a + CGFloat(i) * 4, y: b - 8)) }, stripe, 2) }
-        fill(oval(a, b + 5.5, 8, 5.5), cream)
-        fill(poly([(a - 1.8, b + 2), (a + 1.8, b + 2), (a, b + 4)]), 0xD9705F)
-        stroke(Path { p in
-            p.move(to: CGPoint(x: a - 4, y: b + 6)); p.addQuadCurve(to: CGPoint(x: a, y: b + 4.5), control: CGPoint(x: a - 1, y: b + 8))
-            p.addQuadCurve(to: CGPoint(x: a + 4, y: b + 6), control: CGPoint(x: a + 1, y: b + 8))
-        }, ink, 1.1)
-        let blink = t.truncatingRemainder(dividingBy: 3.9) < 0.15
-        for side: CGFloat in [-1, 1] {
-            let open = stage >= 2 ? !blink : (stage == 1 && side < 0)
-            if open && stage < 4 {
-                disc(a + side * 7, b - 1, 2.7, ink); disc(a + side * 7 + 0.8, b - 1.9, 0.9, 0xFFFFFF)
-            } else {
-                let up: CGFloat = stage == 4 ? -3 : 2.4
-                stroke(curve(CGPoint(x: a + side * 7 - 3, y: b - 0.5), CGPoint(x: a + side * 7, y: b - 0.5 + up), CGPoint(x: a + side * 7 + 3, y: b - 0.5)), ink, 1.4)
-            }
-            for i in 0..<2 { stroke(Path { $0.move(to: CGPoint(x: a + side * 11, y: b + 4 + CGFloat(i) * 2.5)); $0.addLine(to: CGPoint(x: a + side * 20, y: b + 3 + CGFloat(i) * 4)) }, dark ? cream : ink, 0.7, 0.55) }
-        }
-        if stage == 0 {
-            for i in 0..<3 {
-                let f = CGFloat((t * 0.35 + Double(i) / 3).truncatingRemainder(dividingBy: 1))
-                g.draw(Text("z").font(.system(size: 8 + f * 6, weight: .bold, design: .rounded)).foregroundColor(Color(pick(0x8A5A6A, 0xD9B9CB)).opacity(Double(1 - f))),
-                       at: CGPoint(x: a + 10 + f * 16, y: b - 18 - f * 20))
-            }
-        }
-        if stage >= 3 {
-            let roll = CGFloat(sin(t * 0.9)) * 5, bx = x + 48 + roll, by = y - 5
-            disc(bx, by, 9, 0x4F86C6)
-            var spin = g
-            spin.translateBy(x: bx, y: by); spin.rotate(by: .radians(Double(roll) / 9))
-            for i in -1...1 { spin.stroke(curve(CGPoint(x: -8, y: CGFloat(i) * 4), CGPoint(x: 0, y: CGFloat(i) * 4 - 4), CGPoint(x: 8, y: CGFloat(i) * 4)), with: .color(Color(0xCFE1F5)), lineWidth: 1.1) }
-            stroke(curve(CGPoint(x: bx + 5, y: by + 8), CGPoint(x: bx + 20, y: by + 12), CGPoint(x: bx + 28, y: by + 5)), 0x4F86C6, 1.3)
-        }
+        let cx = w * 0.36
+        fill(oval(cx, floor + 4, 64, 10), pick(0xD79269, 0x965449))
+        fill(oval(cx, floor + 2, 59, 8), pick(0xF3AD83, 0xB36D54))
+        illustration(.cat, x: cx, y: floor - 28, height: h * 0.86)
         if stage == 4 {
-            for i in 0..<3 {
-                let f = CGFloat((t * 0.3 + Double(i) / 3).truncatingRemainder(dividingBy: 1))
-                fill(heart(a + 24 + CGFloat(i) * 7 + 3 * CGFloat(sin(t + Double(i))), b - 2 - f * 22, 3.6), pick(0xD94F78, 0xF59DB7), Double(1 - f))
+            for i in 0...2 {
+                let f = (t / 4 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                fill(heart(cx + 25 + 6 * CGFloat(sin(6 * f)), 28 - CGFloat(f) * 22, 3.5),
+                     pick(0xCC5E53, 0xFFAD95), 1 - f)
             }
         }
     }
+
     private func heart(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> Path {
         Path { p in
             p.move(to: CGPoint(x: x, y: y + r))
@@ -359,25 +351,18 @@ private struct Scene {
         }
     }
 
-    // MARK: 夜航
+    // MARK: 星际
     func night() {
         for i in 0..<26 {
-            let x = CGFloat((i * 61 + 13) % 103) / 103 * w, y = CGFloat((i * 37 + 7) % 89) / 89 * h * 0.8
+            let x = CGFloat((i * 61 + 13) % 103) / 103 * w
+            let y = CGFloat((i * i * 11 + i * 37 + 7) % 89) / 89 * h * 0.8
             disc(x, y, i % 4 == 0 ? 1.4 : 0.9, pick(0x7466D6, 0xFFFFFF), 0.25 + 0.5 * abs(sin(t * 0.7 + Double(i) * 1.3)))
         }
-        let px = w - 46, py: CGFloat = 32
-        disc(px, py, 26, pick(0xF2A65A, 0xFFC766), 0.13)
-        var ring = g
-        ring.translateBy(x: px, y: py); ring.rotate(by: .degrees(-20))
-        let oval1 = Path(ellipseIn: CGRect(x: -28, y: -7, width: 56, height: 14))
-        ring.stroke(oval1, with: .color(Color(pick(0xC98A3E, 0xD9B37A))), lineWidth: 2.6)
-        disc(px, py, 16, pick(0xF2A65A, 0xF0A95B))
-        var inner = g
-        inner.clip(to: oval(px, py, 16, 16))
-        inner.fill(oval(px - 2, py + 7, 18, 3), with: .color(Color(0xDB8238))); inner.fill(oval(px + 3, py - 6, 16, 2.4), with: .color(Color(0xFFD08F)))
-        inner.fill(oval(px + 9, py + 5, 14, 20), with: .color(.black.opacity(0.13)))
-        ring.clip(to: Path(CGRect(x: -30, y: 1, width: 60, height: 12)))
-        ring.stroke(oval1, with: .color(Color(pick(0xC98A3E, 0xD9B37A))), lineWidth: 2.6)
+        // 绕行时将行星移向画面中心，为火箭和尾焰留出一整圈空间。
+        let px = stage == 4 ? w * 0.56 : min(w - 58, w * 0.74)
+        let py: CGFloat = stage == 4 ? 42 : 36
+        disc(px, py, 31, 0xF8A77B, 0.13)
+        illustration(.night, x: px, y: py, height: 69)
         // 月面
         let ground = h - 16
         fill(oval(w * 0.42, ground + 62, w * 0.75, 64), pick(0xB9B2E3, 0x34356E))
@@ -389,7 +374,7 @@ private struct Scene {
         var x = fx * w
         if stage == 4 {
             let a = t * 0.5
-            x = px + 36 * CGFloat(cos(a)) - 6; y = py + 4 + 17 * CGFloat(sin(a))
+            x = px + 45 * CGFloat(cos(a)); y = py + 31 * CGFloat(sin(a))
             angle = a * 180 / .pi + 180
         } else if stage >= 1 { x += CGFloat(sin(t * 20)) * 0.4; y += CGFloat(sin(t * 1.3)) * (stage > 1 ? 2 : 0.4) }
         if stage == 2 || stage == 3 {
@@ -480,9 +465,9 @@ private struct Scene {
             let fade = 1 - f * f
             switch theme {
             case .field: fill(oval(x, y, 3, 1.9), pick(0xD69A17, 0xF0C34E), fade)
-            case .sea: stroke(oval(x, y, 2 + CGFloat(i % 3), 2 + CGFloat(i % 3)), pick(0x14698F, 0x9ADCF5), 1.2, fade)
-            case .cat: fill(heart(x, y, 3.2), pick(0xD94F78, 0xF59DB7), fade)
-            case .night: disc(x, y, 1.6 + CGFloat(i % 2), pick(0xE08A2C, 0xFFC766), fade)
+            case .sea, .frog: stroke(oval(x, y, 2 + CGFloat(i % 3), 2 + CGFloat(i % 3)), pick(0x14698F, 0x9ADCF5), 1.2, fade)
+            case .cat, .rabbit: fill(heart(x, y, 3.2), pick(0xD94F78, 0xF59DB7), fade)
+            case .night, .moon: disc(x, y, 1.6 + CGFloat(i % 2), pick(0xE08A2C, 0xFFC766), fade)
             case .pixel: fill(Path(CGRect(x: (x / 3).rounded() * 3, y: (y / 3).rounded() * 3, width: 3, height: 3)), [0xFFCD75, 0xEF7D57, 0x38B764, 0x41A6F6][i % 4], fade)
             case .plain: break
             }
