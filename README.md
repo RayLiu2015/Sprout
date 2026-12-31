@@ -1,8 +1,8 @@
 # 栖墨 · Sprout
 
-一个原生 macOS 纯文本草稿本。随手记下一段文字，停笔后自动保存。按 ⌘P 可以跨草稿搜索，切回最近编辑过的草稿时会保留光标、滚动位置和撤销记录。
+在 Mac 上随手记一段文字、贴几行代码，停笔后自动保存。按 ⌘P 跨草稿搜索，切回最近编辑的草稿时，光标、滚动位置和撤销记录都还在。想让 Agent 给修改建议，按 ⇧⌘C 就能复制当前这篇的读取命令。
 
-[下载 1.4.0 · Apple Silicon](https://github.com/RayLiu2015/Sprout/releases/download/v1.4.0/Sprout-1.4.0-macos-arm64.zip) · [更新说明与 SHA-256 校验值](https://github.com/RayLiu2015/Sprout/releases/tag/v1.4.0)
+[下载 1.4.0 · Apple Silicon](https://github.com/RayLiu2015/Sprout/releases/download/v1.4.0/Sprout-1.4.0-macos-arm64.zip) · [从源码构建](#源码构建与测试) · [把一篇草稿交给 Agent](#复制给-ai-的引用) · [栖系列](#同系列应用)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/Interface/plain-dark.png">
@@ -13,9 +13,19 @@
 
 ## 安装
 
+[1.4.0 更新说明与 SHA-256 校验值](https://github.com/RayLiu2015/Sprout/releases/tag/v1.4.0)
+
 下载包适用于 macOS 14 及以上的 Apple Silicon Mac。解压后把「栖墨」拖入「应用程序」，再启动应用。栖墨是「芒种草稿」的新名字。升级前请正常退出旧版，避免同时运行两个版本。应用标识、草稿目录与命令行保持不变，无需导入文件。
 
 下载包使用本地临时签名，未经 Apple 公证。macOS 可能会拦截首次打开。也可以在自己的 Mac 上从源码构建。
+
+## 复制给 AI 的引用
+
+1. 打开一篇有正文的草稿，确认工具栏显示「AI 可读」。普通草稿默认开启。想保留私密内容，请用 ⇧⌘N 新建私人草稿。
+2. 按 **⇧⌘C**，或选择「复制给 AI 的引用」。剪贴板中会出现草稿标题和带编号的只读命令。粘贴前先核对标题。
+3. 把引用交给能在这台 Mac 上运行命令的 Agent，附上具体要求。比如「只读这一篇，把薄荷的浇水记录按日期整理成表格，缺失日期留空」。
+
+引用只指向一篇草稿。**命令行的可读范围仍包含其他标为「AI 可读」的草稿**。私人草稿无法复制引用。若要查多篇，见[只读命令行](#只读命令行)。
 
 ## 写作和检索
 
@@ -39,6 +49,7 @@
 | 快捷键 | 操作 |
 | --- | --- |
 | ⌘N / ⇧⌘N | 新建普通草稿 / 私人草稿 |
+| ⇧⌘C | 复制当前草稿的标题和只读命令 |
 | ⌘P 或 ⇧⌘F | 搜索所有草稿，包括归档 |
 | ⌘F / ⌥⌘F | 在当前草稿查找 / 替换 |
 | ⌘W / ⇧⌘T | 归档当前草稿 / 恢复最近归档 |
@@ -59,7 +70,7 @@
 
 ## 只读命令行
 
-启动过一次应用后，即可读取 JSON。以下命令适用于「应用程序」内的安装包。按日快照以北京时间为准，保留最后编辑日及之前 34 天内的记录。
+启动过一次应用后，就能查询标为「AI 可读」的草稿。以下示例适用于安装在 `/Applications` 的版本。装在个人应用目录时，把路径开头换成 `$HOME/Applications`。
 
 ```sh
 sprout_bin="/Applications/栖墨.app/Contents/MacOS/Sprout"
@@ -68,19 +79,34 @@ sprout_bin="/Applications/栖墨.app/Contents/MacOS/Sprout"
 "$sprout_bin" cli --help
 ```
 
+- `list` 返回标题、编号和最多 120 个字符的正文预览。列表和搜索默认跳过归档，指定日期、天数或 `--archived` 时会包含归档。
+- `search` 默认要求所有词都能在标题或正文中找到。添加 `--any` 可改为匹配任一词。用 `read 草稿编号` 读取单篇，长文可按结果中的 `nextLine` 配合 `--from` 继续读取。
+- `--days 7` 查询含今天在内近七天编辑过的最新版。`--date YYYY-MM-DD` 查看指定日的末版。快照按北京时间保留最后编辑日及之前 34 天内的记录。
+- 查询结果为 JSON。若 `status` 为 `partial`，请查看 `gaps` 中的缺失或截断提示。
+
 ## 源码构建与测试
 
 使用 Swift、AppKit 和 SwiftUI。需要 macOS 14 或以上、Xcode 和可用的 Swift 编译器。图标和场景由源码绘制，构建无需第三方依赖。
 
 ```sh
+git clone https://github.com/RayLiu2015/Sprout.git
+cd Sprout
 ./build.sh
 open ".build/栖墨.app"
-./sprout list
-./test.sh
 ```
 
-构建脚本在 `.build/` 中生成当前架构的应用。测试需在已登录的 macOS 图形桌面运行，使用临时资料库和后台窗口，截图保存在 `.build/shots/`。可以设置 `SPROUT_PUBLIC_HOME` 指向另一个测试目录。
+构建脚本在 `.build/` 中生成当前架构的应用。首次启动完成后，在仓库根目录用 `./sprout list` 查询。源码版复制的引用使用 `./sprout`，请让 Agent 在这个目录运行。
+
+在已登录的 macOS 图形桌面运行 `./test.sh`。测试使用临时资料库和后台窗口，截图保存在 `.build/shots/`。可以设置 `SPROUT_PUBLIC_HOME` 指向另一个测试目录。
 
 ## 同系列应用
 
-[栖集](https://github.com/RayLiu2015/StewardSync) · [栖笺](https://github.com/RayLiu2015/Dayleaf) · [栖匣](https://github.com/RayLiu2015/AppShelf)
+**栖系列**是一组围绕个人 AI Agent 设计的应用。每款都可以单独使用。
+
+| 应用 | 日常使用 | 和 Agent 配合 |
+| --- | --- | --- |
+| [栖集](https://github.com/RayLiu2015/StewardSync) | 从 iPhone 收资料，用 Apple Watch 录音 | 按会话读取腕记已输出的转写和标记 |
+| [栖笺](https://github.com/RayLiu2015/Dayleaf) | 把待办贴在 Mac 桌面上 | 先查工作便笺索引，按日期读取正文 |
+| **栖墨** | 写草稿、搜全文、整理代码 | 复制单篇引用，读取标为「AI 可读」的草稿 |
+| [栖匣](https://github.com/RayLiu2015/AppShelf) | 集中打开应用、网站和游戏 | 查找 Agent 做的作品，管理本机 Codex 任务 |
+| [栖居](https://github.com/RayLiu2015/DeviceHub) | 在菜单栏看米家设备和车况 | 用 MCP 查询米家，逐台授权后才能控制 |
