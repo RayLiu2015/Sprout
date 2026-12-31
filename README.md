@@ -1,19 +1,19 @@
-# 芒种草稿 · Sprout
+# 栖墨 · Sprout
 
 一个原生 macOS 纯文本草稿本。随手记下一段文字，停笔后自动保存。按 ⌘P 可以跨草稿搜索，切回最近编辑过的草稿时会保留光标、滚动位置和撤销记录。
 
-[下载 1.3.0 · Apple Silicon](https://github.com/RayLiu2015/Sprout/releases/download/v1.3.0/Sprout-1.3.0-macos-arm64.zip) · [更新说明与 SHA-256 校验值](https://github.com/RayLiu2015/Sprout/releases/tag/v1.3.0)
+[下载 1.4.0 · Apple Silicon](https://github.com/RayLiu2015/Sprout/releases/download/v1.4.0/Sprout-1.4.0-macos-arm64.zip) · [更新说明与 SHA-256 校验值](https://github.com/RayLiu2015/Sprout/releases/tag/v1.4.0)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Docs/Interface/plain-dark.png">
-  <img src="Docs/Interface/field-light.png" alt="芒种草稿编辑器。左边按日期分组，右边正在编辑一篇阳台花园观察记录。">
+  <img src="Docs/Interface/field-light.png" alt="栖墨编辑器。左边按日期分组，右边正在编辑一篇阳台花园观察记录。">
 </picture>
 
 [芒种浅色](Docs/Interface/field-light.png) · [素纸深色](Docs/Interface/plain-dark.png) · [主题与设置](Docs/Interface/settings.png) · [自定主题色](Docs/Interface/custom-color.png)
 
 ## 安装
 
-下载包适用于 macOS 14 及以上的 Apple Silicon Mac。解压后把「芒种草稿」拖入「应用程序」，再启动应用。更新前先正常退出旧版，然后替换应用。公开版会沿用 1.0 的数据目录。
+下载包适用于 macOS 14 及以上的 Apple Silicon Mac。解压后把「栖墨」拖入「应用程序」，再启动应用。栖墨是「芒种草稿」的新名字。升级前请正常退出旧版，避免同时运行两个版本。应用标识、草稿目录与命令行保持不变，无需导入文件。
 
 下载包使用本地临时签名，未经 Apple 公证。macOS 可能会拦截首次打开。也可以在自己的 Mac 上从源码构建。
 
@@ -26,13 +26,13 @@
 
 ## 主题与配色
 
-按 ⌘, 打开「主题与设置」。九款主题都支持浅色和深色。前两排与[便笺](https://github.com/RayLiu2015/Dayleaf)相同，依次是蓝猫、荷塘、花见、小鲸鱼、好梦、星际。第三排是芒种、像素、素纸。
+按 ⌘, 打开「主题与设置」。九款主题都支持浅色和深色。前两排与[栖笺](https://github.com/RayLiu2015/Dayleaf)相同，依次是蓝猫、荷塘、花见、小鲸鱼、好梦、星际。第三排是芒种、像素、素纸。
 
 - 选好插画，在「主题色」一行点选十种纸色中的一种。比如选蓝猫再点薄荷绿，就能给睡着的蓝猫换一张薄荷绿的纸。
 - 点彩色圆环，拖动取色或输入六位 HEX 色值，对照浅色和深色预览后点「应用」。正文和侧栏会自动调整对比度。每款主题单独记住颜色，右侧回转箭头可恢复当前主题的原色。
 - 侧栏插画随当天写作量变化。关闭动画可保留静态插画，选择素纸可隐藏插画。
 
-从旧版升级时，猫窝、海盐、夜航分别对应蓝猫、小鲸鱼、星际。芒种草稿和便笺各自保存主题选择。
+从旧版升级时，猫窝、海盐、夜航分别对应蓝猫、小鲸鱼、星际。栖墨和栖笺各自保存主题选择。
 
 ## 常用快捷键
 
@@ -62,7 +62,7 @@
 启动过一次应用后，即可读取 JSON。以下命令适用于「应用程序」内的安装包。按日快照以北京时间为准，保留最后编辑日及之前 34 天内的记录。
 
 ```sh
-sprout_bin="/Applications/芒种草稿.app/Contents/MacOS/Sprout"
+sprout_bin="/Applications/栖墨.app/Contents/MacOS/Sprout"
 "$sprout_bin" cli list --days 7
 "$sprout_bin" cli search 薄荷 浇水
 "$sprout_bin" cli --help
@@ -74,9 +74,13 @@ sprout_bin="/Applications/芒种草稿.app/Contents/MacOS/Sprout"
 
 ```sh
 ./build.sh
-open ".build/芒种草稿.app"
+open ".build/栖墨.app"
 ./sprout list
 ./test.sh
 ```
 
 构建脚本在 `.build/` 中生成当前架构的应用。测试需在已登录的 macOS 图形桌面运行，使用临时资料库和后台窗口，截图保存在 `.build/shots/`。可以设置 `SPROUT_PUBLIC_HOME` 指向另一个测试目录。
+
+## 同系列应用
+
+[栖集](https://github.com/RayLiu2015/StewardSync) · [栖笺](https://github.com/RayLiu2015/Dayleaf) · [栖匣](https://github.com/RayLiu2015/AppShelf)

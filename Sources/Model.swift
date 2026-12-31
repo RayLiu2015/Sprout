@@ -561,10 +561,10 @@ struct Toast: Identifiable {
         let title = d.readableTitle(redactedBody: redact(bodies[id] ?? "").text, kind: d.kind)
         let appPath = Bundle.main.bundleURL.path
         let command: String
-        if appPath == "/Applications/芒种草稿.app" {
-            command = "/Applications/芒种草稿.app/Contents/MacOS/Sprout cli"
-        } else if appPath == NSHomeDirectory() + "/Applications/芒种草稿.app" {
-            command = "~/Applications/芒种草稿.app/Contents/MacOS/Sprout cli"
+        if appPath == "/Applications/栖墨.app" {
+            command = "/Applications/栖墨.app/Contents/MacOS/Sprout cli"
+        } else if appPath == NSHomeDirectory() + "/Applications/栖墨.app" {
+            command = "~/Applications/栖墨.app/Contents/MacOS/Sprout cli"
         } else {
             command = "./sprout"
         }

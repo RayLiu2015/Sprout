@@ -15,7 +15,7 @@ struct Palette: Equatable {
 }
 
 enum Theme: String, Codable, CaseIterable, Identifiable {
-    // 前两排与便笺顺序一致。保留 cat、sea、night 的存储标识，升级时沿用选择。
+    // 前两排与栖笺顺序一致。保留 cat、sea、night 的存储标识，升级时沿用选择。
     case cat, frog, rabbit, sea, moon, night
     case field, pixel, plain
     var id: String { rawValue }
@@ -34,7 +34,7 @@ enum Theme: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// 侧栏沿用便笺的纸色，长文区降低底色饱和度。星际的原色用在深色外观。
+    /// 侧栏沿用栖笺的纸色，长文区降低底色饱和度。星际的原色用在深色外观。
     func palette(_ dark: Bool) -> Palette {
         func p(_ side: Int, _ page: Int, _ ink: Int, _ dim: Int, _ accent: Int, _ mark: Int, _ row: Int, _ line: Int) -> Palette {
             Palette(side: side, page: page, ink: ink, dim: dim, accent: accent, mark: mark, row: row, line: line)

@@ -3,7 +3,7 @@ import Foundation
 struct Usage: Error { let message: String }
 
 let readerHelp = """
-sprout  只读读取芒种草稿里标为「AI 可读」的草稿，输出 JSON
+sprout  只读读取栖墨里标为「AI 可读」的草稿，输出 JSON
 
   sprout list   [范围]                 标题清单，不含全文
   sprout read   [范围] [--max-chars N] 批量取正文，每篇默认最多 6000 字
@@ -183,7 +183,7 @@ func runReader(_ arguments: [String]) -> Int32 {
         fputs(problem.message + "\n\n" + readerHelp + "\n", stderr)
         return 2
     } catch {
-        fputs("草稿目录不可读，请先打开一次芒种草稿并检查权限。\n", stderr)
+        fputs("草稿目录不可读，请先打开一次栖墨并检查权限。\n", stderr)
         return 1
     }
 }

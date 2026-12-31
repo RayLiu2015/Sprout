@@ -116,7 +116,7 @@ private struct ThemeCard: View {
     let theme: Theme
 
     var body: some View {
-        // 星际的小画沿用便笺的星夜蓝。正文仍然跟随编辑器的深浅色设置。
+        // 星际的小画沿用栖笺的星夜蓝。正文仍然跟随编辑器的深浅色设置。
         let dark = model.dark || (theme == .night && model.prefs.themeColors[theme.rawValue] == nil)
         let p = model.prefs.palette(dark, for: theme), on = model.prefs.theme == theme
         let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)

@@ -168,7 +168,7 @@ let demo: [(String, String, TitleSource, Bool, Double)] = [
     let names = ["蓝猫", "荷塘", "花见", "小鲸鱼", "好梦", "星际", "芒种", "像素", "素纸"]
     check(themes.map(\.title) == names && Theme.allCases.map(\.name) == names, "主题菜单与设置顺序一致")
     let paper = Theme.allCases.prefix(6).map { $0.palette($0 == .night).side }
-    check(paper == [0xFFF0BD, 0xDCEDCF, 0xFFE2DE, 0xD8EEFF, 0xEAE0FF, 0x272745], "六款插画沿用便笺的默认纸色")
+    check(paper == [0xFFF0BD, 0xDCEDCF, 0xFFE2DE, 0xD8EEFF, 0xEAE0FF, 0x272745], "六款插画沿用栖笺的默认纸色")
     let beforeTheme = text.string
     for (index, theme) in Theme.allCases.enumerated() {
         if themes.indices.contains(index), let action = themes[index].action {

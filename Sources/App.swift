@@ -58,7 +58,7 @@ final class SproutWindow: NSWindow {
     func showWindow() {
         model.applyLook()
         window = SproutWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.title = "芒种草稿"
+        window.title = "栖墨"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
@@ -120,13 +120,13 @@ final class SproutWindow: NSWindow {
             return item
         }
         let up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
-        menu("芒种草稿") { m in
-            add(m, "关于芒种草稿", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), mine: false)
+        menu("栖墨") { m in
+            add(m, "关于栖墨", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), mine: false)
             m.addItem(.separator())
             add(m, "主题与设置…", #selector(settings), ",")
             m.addItem(.separator())
             add(m, "隐藏", #selector(NSApplication.hide(_:)), "h", mine: false)
-            add(m, "退出芒种草稿", #selector(NSApplication.terminate(_:)), "q", mine: false)
+            add(m, "退出栖墨", #selector(NSApplication.terminate(_:)), "q", mine: false)
         }
         menu("文件") { m in
             add(m, "新建草稿", #selector(newDraft), "n")

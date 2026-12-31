@@ -5,7 +5,7 @@ if [[ $# -ne 0 ]]; then
     echo "请直接运行 ./build.sh，构建结果在 .build 目录中。" >&2
     exit 2
 fi
-app=".build/芒种草稿.app"
+app=".build/栖墨.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -X Info.plist "$app/Contents/Info.plist"
 swiftc Sources/Theme.swift Tools/main.swift -o .build/Icon

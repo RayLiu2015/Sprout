@@ -3,7 +3,7 @@ import AppKit
 @MainActor func testThemeColors(_ model: AppModel, panel: NSView, click: (CGFloat, CGFloat) -> Void,
                                 shot: (String) throws -> Void) throws {
     let colors = [0xFFF0BD, 0xDCEDCF, 0xFFE2DE, 0xD8EEFF, 0xEAE0FF, 0x272745, 0xFFF9EF, 0xBCF1E9, 0xFFD5AA, 0x263334]
-    check(PaperColor.presets.map(\.rgb) == colors, "便笺的十种纸色和顺序")
+    check(PaperColor.presets.map(\.rgb) == colors, "栖笺的十种纸色和顺序")
     for rgb in colors + [0, 1, 0xFFFFFF, 0x00FF00, 0x7F7F7F, 0x0AB143] {
         let sample = ColorSample(rgb)
         check(sample.rgb == rgb && ColorSample.parse(sample.hex) == rgb, "六位 HEX 往返 \(sample.hex)")

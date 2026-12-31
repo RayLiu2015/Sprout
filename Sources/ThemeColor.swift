@@ -25,7 +25,7 @@ extension Prefs {
     }
 }
 
-/// 名称、顺序和色样与便笺一致。星夜蓝和墨绿用深色外观的纸色作色样。
+/// 名称、顺序和色样与栖笺一致。星夜蓝和墨绿用深色外观的纸色作色样。
 struct PaperColor: Identifiable {
     let name: String
     let light, dark: Palette
